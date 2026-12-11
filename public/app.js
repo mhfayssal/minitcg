@@ -1,4 +1,5 @@
 // Ma collection TCG — PWA sans backend. Données stockées dans IndexedDB sur l'appareil.
+import { scanCard, thumbnail } from './scan.js';
 
 // ---------- Stockage (IndexedDB clé/valeur) ----------
 const dbp = new Promise((res, rej) => {
@@ -210,16 +211,98 @@ async function search(q) {
         .map((r) => ({ key, refId: r[0], name: r[1], set: r[2], number: r[3], rarity: r[4], prices: r[5], img: tcgImg(r[0]) }));
     }
     status.textContent = rows.length ? `${rows.length} résultat${rows.length > 1 ? 's' : ''}${rows.length === 60 ? ' (affine la recherche)' : ''}` : 'Aucun résultat.';
-    results._rows = rows;
-    results.innerHTML = rows.map((r, i) => `
-      <li data-i="${i}">
-        ${r.img ? `<img loading="lazy" src="${esc(r.img)}" alt="">` : '<div class="noimg"></div>'}
-        <div class="info"><div class="name">${esc(r.name)}</div>
-        <div class="muted small">${esc(r.set)} · ${esc(r.number)}${r.rarity ? ` · ${esc(r.rarity)}` : ''}</div></div>
-        <div class="price">${r.prices && Object.values(r.prices)[0] ? eur(Object.values(r.prices)[0] * meta.usdToEur) : ''}</div>
-      </li>`).join('');
+    renderResults(rows);
   } catch (e) {
     status.textContent = `Erreur : ${e.message}`;
+  }
+}
+
+const SHORT = { 'pokemon-fr': 'Pokémon FR', 'pokemon-jp': 'Pokémon JP', gundam: 'Gundam', 'dbs-fw': 'DB Fusion World', 'dbs-masters': 'DB Masters' };
+function renderResults(rows, withSource = false) {
+  const results = $('#results');
+  results._rows = rows;
+  results.innerHTML = rows.map((r, i) => `
+    <li data-i="${i}">
+      ${r.img ? `<img loading="lazy" src="${esc(r.img)}" alt="">` : '<div class="noimg"></div>'}
+      <div class="info"><div class="name">${esc(r.name)}</div>
+      <div class="muted small">${esc(r.set)} · ${esc(r.number)}${r.rarity ? ` · ${esc(r.rarity)}` : ''}</div>
+      ${withSource ? `<span class="badge">${esc(SHORT[r.key])}</span>` : ''}</div>
+      <div class="price">${r.prices && Object.values(r.prices)[0] ? eur(Object.values(r.prices)[0] * meta.usdToEur) : ''}</div>
+    </li>`).join('');
+}
+
+// ---------- Scan photo → numéro → cartes candidates ----------
+let lastScanThumb = '';
+let tcgdexSets = null;
+
+async function findPokemonFr(n, total) {
+  tcgdexSets ??= fetch(`${TCGDEX}/fr/sets`).then((r) => r.json()).catch((e) => { tcgdexSets = null; throw e; });
+  const sets = (await tcgdexSets).filter((s) => s.cardCount?.official === total).slice(0, 8);
+  const found = await Promise.all(sets.map(async (s) => {
+    try {
+      const full = await (await fetch(`${TCGDEX}/fr/sets/${encodeURIComponent(s.id)}`)).json();
+      return (full.cards ?? []).filter((c) => parseInt(c.localId, 10) === n).map((c) => ({
+        key: 'pokemon-fr', refId: c.id, name: c.name, set: full.name ?? s.name, number: `${c.localId}/${total}`,
+        img: c.image ? `${c.image}/low.webp` : '',
+      }));
+    } catch { return []; }
+  }));
+  return found.flat();
+}
+
+async function findInIndex(key, match) {
+  try {
+    const idx = await loadIndex(key);
+    return idx.cards.filter((r) => match(String(r[3]).toUpperCase().replace(/\s/g, ''))).slice(0, 30)
+      .map((r) => ({ key, refId: r[0], name: r[1], set: r[2], number: r[3], rarity: r[4], prices: r[5], img: tcgImg(r[0]) }));
+  } catch { return []; }
+}
+
+async function onScan(file) {
+  const status = $('#search-status');
+  const preview = $('#scan-preview');
+  $('#results').innerHTML = '';
+  $('#scan-manual').classList.add('hidden');
+  preview.classList.add('hidden');
+  status.textContent = 'Lecture de la photo…';
+  try {
+    const res = await scanCard(file, (m) => {
+      const pct = typeof m.progress === 'number' ? ` ${Math.round(m.progress * 100)} %` : '';
+      status.textContent = m.status === 'recognizing text' ? `Lecture du numéro…${pct}` : `Préparation du moteur de lecture…${pct}`;
+    });
+    lastScanThumb = res.thumb;
+    preview.src = res.thumb;
+    preview.classList.remove('hidden');
+    $('#scan-manual').classList.remove('hidden');
+
+    const selected = $('#source').value;
+    let rows = [];
+    for (const { n, total } of res.pokemon) {
+      if (selected !== 'pokemon-jp') rows.push(...await findPokemonFr(n, total));
+      if (selected !== 'pokemon-fr') {
+        rows.push(...await findInIndex('pokemon-jp', (num) => {
+          const m = num.match(/^0*(\d+)\/0*(\d+)$/);
+          return m && Number(m[1]) === n && Number(m[2]) === total;
+        }));
+      }
+    }
+    for (const code of res.codes) {
+      for (const key of ['gundam', 'dbs-fw', 'dbs-masters']) {
+        rows.push(...await findInIndex(key, (num) => num === code || num.startsWith(`${code}`)));
+      }
+    }
+    const read = [...res.pokemon.map((p) => p.raw), ...res.codes].join(', ');
+    if (!read) {
+      status.textContent = "Aucun numéro lisible. Reprends la photo plus près du bas de la carte, sans reflet, ou tape le numéro.";
+    } else if (!rows.length) {
+      status.textContent = `Numéro lu : ${read}, mais aucune carte trouvée. Vérifie la source choisie ou saisis-la à la main.`;
+      $('#q').value = res.codes[0] ?? '';
+    } else {
+      status.textContent = `Numéro lu : ${read} · touche la bonne carte`;
+    }
+    renderResults(rows.slice(0, 60), true);
+  } catch (e) {
+    status.textContent = `Scan impossible : ${e.message}`;
   }
 }
 
@@ -240,7 +323,8 @@ function openDialog({ card, isNew, variants = [] }) {
         <label class="field">Set<input name="set" value="${esc(card.set)}"></label>
         <label class="field">Numéro<input name="number" value="${esc(card.number)}"></label>
       </div>
-      <label class="field">URL d'image (optionnel)<input name="img" value="${esc(card.img)}"></label>` : ''}
+      <input type="hidden" name="img" value="${esc(card.img)}">
+      <label class="ghost button photo-btn">📷 ${card.img ? 'Changer la photo' : 'Prendre une photo'}<input id="dlg-photo" type="file" accept="image/*" capture="environment" hidden></label>` : ''}
     <div class="grid2">
       <label class="field">Quantité<input name="qty" type="number" min="1" value="${card.qty || 1}"></label>
       <label class="field">État<select name="condition">${opts(CONDITIONS, card.condition || 'NM')}</select></label>
@@ -249,6 +333,15 @@ function openDialog({ card, isNew, variants = [] }) {
       <label class="field">Prix manuel (€)<input name="manualPrice" inputmode="decimal" value="${card.manualPrice ?? ''}" placeholder="${manual ? 'obligatoire pour la valeur' : 'remplace la cote'}"></label>
     </div>`;
   $('#dlg-delete').classList.toggle('hidden', isNew);
+  $('#dlg-photo')?.addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const t = await thumbnail(f);
+    $('#dlg-form input[name=img]').value = t;
+    const head = $('.dlg-head');
+    head.querySelector('img')?.remove();
+    head.insertAdjacentHTML('afterbegin', `<img src="${t}" alt="">`);
+  });
   const dlg = $('#dlg');
   dlg.returnValue = '';
   dlg.showModal();
@@ -354,10 +447,17 @@ $('#results').onclick = (e) => {
   const li = e.target.closest('li');
   if (li) addFromResult($('#results')._rows[li.dataset.i]);
 };
-$('#manual-btn').onclick = () => openDialog({
-  card: { uid: uid(), source: 'manual', name: '', set: '', number: '', img: '', game: 'Pokémon', lang: 'CN', qty: 1, condition: 'NM', addedAt: Date.now() },
+const openManual = (img = '') => openDialog({
+  card: { uid: uid(), source: 'manual', name: '', set: '', number: '', img, game: 'Pokémon', lang: 'CN', qty: 1, condition: 'NM', addedAt: Date.now() },
   isNew: true,
 });
+$('#manual-btn').onclick = () => openManual();
+$('#scan-manual').onclick = () => openManual(lastScanThumb);
+$('#scan-input').onchange = (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (f) onScan(f);
+};
 $('#list').onclick = (e) => {
   const li = e.target.closest('li[data-uid]');
   const card = li && collection.find((c) => c.uid === li.dataset.uid);

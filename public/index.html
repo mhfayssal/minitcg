@@ -46,13 +46,21 @@
       <label class="field">Source
         <select id="source"></select>
       </label>
+      <label class="button scan-btn">📷 Scanner une carte
+        <input id="scan-input" type="file" accept="image/*" capture="environment" hidden>
+      </label>
+      <p class="muted small center">Cadre la carte entière, à plat, sans reflet : le numéro en bas doit être net.</p>
       <form id="search-form" class="row">
         <input id="q" type="search" placeholder="Nom ou numéro (ex. pikachu, GD01-001)" autocomplete="off">
         <button type="submit">Chercher</button>
       </form>
-      <div id="search-status" class="muted small"></div>
+      <div class="scan-row">
+        <img id="scan-preview" class="hidden" alt="Photo scannée">
+        <div id="search-status" class="muted small"></div>
+      </div>
       <ul id="results" class="cards"></ul>
       <button id="manual-btn" class="ghost hidden">Saisir la carte à la main</button>
+      <button id="scan-manual" class="ghost hidden">Pas la bonne ? Saisie manuelle avec la photo</button>
     </section>
 
     <!-- RÉGLAGES -->

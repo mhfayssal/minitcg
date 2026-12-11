@@ -8,7 +8,8 @@ PWA perso pour suivre une collection Pokémon (FR / JP / CN), Gundam et Dragon B
 - **Collection** : stockée dans IndexedDB sur le téléphone. Sauvegarde par export/import JSON (Réglages).
 - **Prix Pokémon FR** : API TCGdex appelée directement depuis le navigateur (gratuite, sans clé, prix Cardmarket en €).
 - **Prix Pokémon JP, Gundam, Dragon Ball** : un workflow GitHub Actions planifié télécharge chaque soir les prix TCGplayer depuis tcgcsv.com, les compacte en JSON dans `public/data/` et déploie le tout sur GitHub Pages. Les dollars sont convertis en euros avec le taux BCE du jour.
-- **Cartes chinoises** : saisie manuelle avec prix manuel (pas de source de cote fiable).
+- **Cartes chinoises** : saisie manuelle avec prix manuel (pas de source de cote fiable), photo possible.
+- **Scan** : la photo est lue dans le téléphone par Tesseract.js (OCR, chargé depuis jsDelivr la 1re fois puis en cache). L'appli lit le numéro imprimé (`025/165`, `GD01-001`, `FB01-139`, `BT12-136`) et propose les cartes correspondantes ; tu confirmes la bonne. Rien n'est envoyé à un serveur.
 
 ## Mise en route
 
@@ -37,4 +38,4 @@ npx serve public                # ou python3 -m http.server -d public
 
 - Prix Cardmarket pour tous les jeux via les fichiers « price guide » publics de Cardmarket (un JSON par jeu, publié chaque jour).
 - Synchro multi-appareils (Supabase ou Cloudflare D1, offres gratuites).
-- Scan de carte par photo.
+- Reconnaissance par l'image (et pas seulement le numéro) pour les cartes chinoises ou mal cadrées.
