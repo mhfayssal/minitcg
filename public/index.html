@@ -3,98 +3,155 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#14161c">
+  <meta name="theme-color" content="#17152a">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>Ma collection</title>
+  <meta name="apple-mobile-web-app-title" content="Classeur">
+  <title>Classeur</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,600;12..96,800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="top">
-    <h1 id="title">Collection</h1>
-  </header>
-
   <main>
-    <!-- COLLECTION -->
-    <section id="view-collection" class="view active">
-      <div class="summary">
-        <div>
-          <div class="muted">Valeur estimée</div>
-          <div id="total" class="total">0 €</div>
-          <div id="delta" class="muted small"></div>
-        </div>
-        <svg id="spark" viewBox="0 0 120 40" preserveAspectRatio="none"></svg>
+    <!-- ACCUEIL -->
+    <section id="view-home" class="view active" aria-labelledby="home-title">
+      <h1 id="home-title" class="sr-only">Ma collection</h1>
+      <div id="fan" class="fan"></div>
+      <div class="worth">
+        <div id="total" class="worth-value">0 €</div>
+        <div id="delta" class="worth-delta"></div>
       </div>
-      <div class="muted small" id="count"></div>
+
+      <div class="panel chart-panel">
+        <div class="seg" id="periods" role="tablist" aria-label="Période">
+          <button data-p="7">7 j</button><button data-p="30" class="on">30 j</button><button data-p="365">1 an</button><button data-p="0">Tout</button>
+        </div>
+        <div class="chart-wrap">
+          <svg id="chart" viewBox="0 0 340 130" preserveAspectRatio="none" aria-label="Évolution de la valeur"></svg>
+          <div id="scrub" class="scrub hidden"></div>
+        </div>
+      </div>
+
+      <div class="facts">
+        <div><span id="f-cards">0</span><small>cartes</small></div>
+        <div><span id="f-paid">—</span><small>payé</small></div>
+        <div><span id="f-gain">—</span><small>plus-value</small></div>
+      </div>
+
+      <div class="panel">
+        <h2>Répartition</h2>
+        <div id="alloc-bar" class="alloc-bar"></div>
+        <ul id="alloc-legend" class="alloc-legend"></ul>
+      </div>
+
+      <div class="panel">
+        <h2>Ce qui a bougé</h2>
+        <ul id="movers" class="rows"></ul>
+      </div>
+    </section>
+
+    <!-- CLASSEUR -->
+    <section id="view-binder" class="view" aria-labelledby="binder-title">
+      <header class="page-head">
+        <h1 id="binder-title">Classeur</h1>
+        <button id="layout-toggle" class="icon-btn" aria-label="Changer l'affichage">▦</button>
+      </header>
       <div class="chips" id="filters"></div>
-      <div class="row">
-        <input id="filter-text" type="search" placeholder="Filtrer ma collection…">
-        <select id="sort">
-          <option value="value">Valeur ↓</option>
-          <option value="recent">Récents</option>
+      <div class="tools">
+        <input id="filter-text" type="search" placeholder="Filtrer">
+        <select id="sort" aria-label="Trier">
+          <option value="value">Les plus chères</option>
+          <option value="recent">Ajout récent</option>
+          <option value="gain">Meilleure plus-value</option>
           <option value="name">Nom</option>
+          <option value="set">Set</option>
         </select>
       </div>
-      <ul id="list" class="cards"></ul>
+      <div id="binder" class="binder"></div>
     </section>
 
     <!-- AJOUT -->
-    <section id="view-add" class="view">
-      <label class="field">Source
-        <select id="source"></select>
-      </label>
-      <label class="button scan-btn">📷 Scanner une carte
+    <section id="view-add" class="view" aria-labelledby="add-title">
+      <header class="page-head"><h1 id="add-title">Ajouter une carte</h1></header>
+      <label class="scan-cta">
+        <span class="scan-ico" aria-hidden="true"></span>
+        <span><strong>Prendre la carte en photo</strong><small>Le numéro imprimé en bas suffit à la retrouver</small></span>
         <input id="scan-input" type="file" accept="image/*" capture="environment" hidden>
       </label>
-      <p class="muted small center">Cadre la carte entière, à plat, sans reflet : le numéro en bas doit être net.</p>
-      <form id="search-form" class="row">
-        <input id="q" type="search" placeholder="Nom ou numéro (ex. pikachu, GD01-001)" autocomplete="off">
-        <button type="submit">Chercher</button>
+      <div class="or">ou cherche-la</div>
+      <div class="chips" id="sources" role="radiogroup" aria-label="Où chercher"></div>
+      <form id="search-form" class="tools">
+        <input id="q" type="search" placeholder="Nom ou numéro" autocomplete="off" enterkeyhint="search">
+        <button type="submit" class="btn">Chercher</button>
       </form>
       <div class="scan-row">
-        <img id="scan-preview" class="hidden" alt="Photo scannée">
-        <div id="search-status" class="muted small"></div>
+        <img id="scan-preview" class="hidden" alt="Ta photo">
+        <p id="search-status" class="hint"></p>
       </div>
-      <ul id="results" class="cards"></ul>
-      <button id="manual-btn" class="ghost hidden">Saisir la carte à la main</button>
-      <button id="scan-manual" class="ghost hidden">Pas la bonne ? Saisie manuelle avec la photo</button>
+      <ul id="results" class="rows results"></ul>
+      <button id="manual-btn" class="btn ghost wide">Saisir à la main</button>
+    </section>
+
+    <!-- WISHLIST -->
+    <section id="view-wish" class="view" aria-labelledby="wish-title">
+      <header class="page-head">
+        <h1 id="wish-title">Wishlist</h1>
+        <span id="wish-total" class="hint"></span>
+      </header>
+      <ul id="wishlist" class="rows"></ul>
     </section>
 
     <!-- RÉGLAGES -->
-    <section id="view-settings" class="view">
-      <button id="refresh">Mettre à jour les prix</button>
-      <div id="refresh-status" class="muted small"></div>
-      <h2>Sauvegarde</h2>
-      <p class="muted small">La collection est stockée sur cet appareil. Exporte régulièrement.</p>
-      <div class="row">
-        <button id="export" class="ghost">Exporter (JSON)</button>
-        <label class="ghost button">Importer<input id="import" type="file" accept="application/json" hidden></label>
+    <section id="view-settings" class="view" aria-labelledby="set-title">
+      <header class="page-head"><h1 id="set-title">Réglages</h1></header>
+      <div class="panel">
+        <h2>Cotes</h2>
+        <p id="data-info" class="hint"></p>
+        <button id="refresh" class="btn wide">Mettre à jour les cotes</button>
+        <p id="refresh-status" class="hint"></p>
       </div>
-      <h2>Sources de prix</h2>
-      <div id="data-info" class="muted small"></div>
-      <p class="muted small">Pokémon FR : TCGdex (prix Cardmarket, €). Pokémon JP, Gundam, Dragon Ball : TCGplayer via tcgcsv.com ($ convertis en €, taux BCE). Cartes chinoises : prix saisi à la main.</p>
+      <div class="panel">
+        <h2>Sauvegarde</h2>
+        <p class="hint">Le classeur vit sur ce téléphone. Exporte-le de temps en temps vers Fichiers ou ton drive.</p>
+        <div class="tools">
+          <button id="export" class="btn ghost">Exporter</button>
+          <label class="btn ghost">Importer<input id="import" type="file" accept="application/json" hidden></label>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>D'où viennent les prix</h2>
+        <p class="hint">Pokémon FR : Cardmarket via TCGdex, en euros. Pokémon JP, Gundam et Dragon Ball : TCGplayer via tcgcsv.com, convertis au taux BCE du jour. Cartes chinoises : le prix que tu saisis.</p>
+      </div>
     </section>
   </main>
 
-  <nav class="tabs">
-    <button data-view="collection" class="active">Collection</button>
-    <button data-view="add">Ajouter</button>
-    <button data-view="settings">Réglages</button>
+  <nav class="dock" aria-label="Navigation">
+    <button data-view="home" class="on"><i class="i-home"></i>Accueil</button>
+    <button data-view="binder"><i class="i-binder"></i>Classeur</button>
+    <button data-view="add" class="dock-add" aria-label="Ajouter une carte"><span>+</span></button>
+    <button data-view="wish"><i class="i-wish"></i>Wishlist</button>
+    <button data-view="settings"><i class="i-set"></i>Réglages</button>
   </nav>
 
-  <dialog id="dlg">
+  <!-- Fiche carte -->
+  <dialog id="sheet" class="sheet">
+    <div id="sheet-body"></div>
+  </dialog>
+
+  <!-- Formulaire ajout / édition -->
+  <dialog id="dlg" class="sheet form-sheet">
     <form method="dialog" id="dlg-form">
       <div id="dlg-body"></div>
-      <div class="row end">
-        <button value="delete" id="dlg-delete" class="danger hidden">Supprimer</button>
-        <button value="cancel" class="ghost" formnovalidate>Annuler</button>
-        <button value="ok" id="dlg-ok">Enregistrer</button>
-      </div>
+      <div class="form-actions" id="dlg-actions"></div>
     </form>
   </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="app.js" type="module"></script>
 </body>
