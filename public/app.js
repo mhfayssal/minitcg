@@ -24,6 +24,7 @@ const save = (k, v) => kv('readwrite', k, v);
 const TCGDEX = 'https://api.tcgdex.net/v2';
 const SOURCES = {
   'pokemon-fr': { label: 'Pokémon FR', game: 'Pokémon', lang: 'FR', kind: 'tcgdex', tcgdexLang: 'fr' },
+  'pokemon-en': { label: 'Pokémon EN', game: 'Pokémon', lang: 'EN', kind: 'tcgdex', tcgdexLang: 'en' },
   'pokemon-jp': { label: 'Pokémon JP', game: 'Pokémon', lang: 'JP', kind: 'index' },
   gundam: { label: 'Gundam', game: 'Gundam', lang: 'EN', kind: 'index' },
   'dbs-fw': { label: 'DB Fusion World', game: 'Dragon Ball', lang: 'EN', kind: 'index' },
@@ -148,16 +149,16 @@ async function refreshPrices({ silent = false } = {}) {
       }
     } catch (e) { ko += items.length; status.textContent = e.message; }
   }
-  const dex = collection.filter((c) => c.source === 'pokemon-fr');
+  const dex = collection.filter((c) => SOURCES[c.source]?.kind === 'tcgdex');
   for (let i = 0; i < dex.length; i += 4) {
     await Promise.all(dex.slice(i, i + 4).map(async (c) => {
       try {
-        const card = await (await fetch(`${TCGDEX}/fr/cards/${encodeURIComponent(c.refId)}`)).json();
+        const card = await (await fetch(`${TCGDEX}/${SOURCES[c.source].tcgdexLang}/cards/${encodeURIComponent(c.refId)}`)).json();
         const p = tcgdexPrice(card, c.variant);
         if (p) { c.price = p; ok++; } else ko++;
       } catch { ko++; }
     }));
-    status.textContent = `Pokémon FR : ${Math.min(i + 4, dex.length)} / ${dex.length}`;
+    status.textContent = `Pokémon : ${Math.min(i + 4, dex.length)} / ${dex.length}`;
   }
   collection.forEach(recordCardPoint);
   await persist();
@@ -388,7 +389,7 @@ function renderAll() {
 // ---------- Fiche carte ----------
 function marketLink(c) {
   const q = encodeURIComponent(`${c.name} ${c.number ?? ''}`.trim());
-  if (c.source === 'pokemon-fr' || (c.source === 'manual' && c.game === 'Pokémon')) {
+  if (c.source === 'pokemon-fr' || c.source === 'pokemon-en' || (c.source === 'manual' && c.game === 'Pokémon')) {
     return `<a href="https://www.cardmarket.com/fr/Pokemon/Products/Search?searchString=${encodeURIComponent(c.name)}" target="_blank" rel="noopener">Voir sur Cardmarket</a>`;
   }
   if (c.source in SOURCES) return `<a href="https://www.tcgplayer.com/search/all/product?q=${q}" target="_blank" rel="noopener">Voir sur TCGplayer</a>`;
@@ -641,16 +642,17 @@ async function addFromResult(r) {
 
 // ---------- Scan ----------
 let lastScanThumb = '';
-let tcgdexSets = null;
+const tcgdexSets = {};
 
-async function findPokemonFr(n, total) {
-  tcgdexSets ??= fetch(`${TCGDEX}/fr/sets`).then((r) => r.json()).catch((e) => { tcgdexSets = null; throw e; });
-  const sets = (await tcgdexSets).filter((s) => s.cardCount?.official === total).slice(0, 8);
+async function findPokemonDex(key, n, total) {
+  const lang = SOURCES[key].tcgdexLang;
+  tcgdexSets[lang] ??= fetch(`${TCGDEX}/${lang}/sets`).then((r) => r.json()).catch((e) => { delete tcgdexSets[lang]; throw e; });
+  const sets = (await tcgdexSets[lang]).filter((s) => s.cardCount?.official === total).slice(0, 8);
   const found = await Promise.all(sets.map(async (s) => {
     try {
-      const full = await (await fetch(`${TCGDEX}/fr/sets/${encodeURIComponent(s.id)}`)).json();
+      const full = await (await fetch(`${TCGDEX}/${lang}/sets/${encodeURIComponent(s.id)}`)).json();
       return (full.cards ?? []).filter((c) => parseInt(c.localId, 10) === n).map((c) => ({
-        key: 'pokemon-fr', refId: c.id, name: c.name, set: full.name ?? s.name, number: `${c.localId}/${total}`,
+        key, refId: c.id, name: c.name, set: full.name ?? s.name, number: `${c.localId}/${total}`,
         img: c.image ? `${c.image}/low.webp` : '',
       }));
     } catch { return []; }
@@ -684,8 +686,9 @@ async function onScan(file) {
     const sel = prefs.source;
     let rows = [];
     for (const { n, total } of res.pokemon) {
-      if (sel !== 'pokemon-jp') rows.push(...await findPokemonFr(n, total));
-      if (sel !== 'pokemon-fr') {
+      // on cherche en FR, EN et JP ; la langue sélectionnée passe en premier
+      for (const k of ['pokemon-fr', 'pokemon-en']) rows.push(...await findPokemonDex(k, n, total).catch(() => []));
+      {
         rows.push(...await findInIndex('pokemon-jp', (numStr) => {
           const m = numStr.match(/^0*(\d+)\/0*(\d+)$/);
           return m && Number(m[1]) === n && Number(m[2]) === total;
@@ -695,6 +698,7 @@ async function onScan(file) {
     for (const code of res.codes) {
       for (const key of ['gundam', 'dbs-fw', 'dbs-masters']) rows.push(...await findInIndex(key, (numStr) => numStr === code || numStr.startsWith(code)));
     }
+    rows.sort((x, y) => (y.key === sel) - (x.key === sel));
     const read = [...res.pokemon.map((p) => p.raw), ...res.codes].join(', ');
     buzz(rows.length ? 20 : [10, 60, 10]);
     if (!read) status.textContent = 'Numéro illisible. Reprends la photo plus près du bas de la carte, sans reflet, ou tape le nom.';
