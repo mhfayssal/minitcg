@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14161c">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Ma collection</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <h1 id="title">Collection</h1>
+  </header>
+
+  <main>
+    <!-- COLLECTION -->
+    <section id="view-collection" class="view active">
+      <div class="summary">
+        <div>
+          <div class="muted">Valeur estimée</div>
+          <div id="total" class="total">0 €</div>
+          <div id="delta" class="muted small"></div>
+        </div>
+        <svg id="spark" viewBox="0 0 120 40" preserveAspectRatio="none"></svg>
+      </div>
+      <div class="muted small" id="count"></div>
+      <div class="chips" id="filters"></div>
+      <div class="row">
+        <input id="filter-text" type="search" placeholder="Filtrer ma collection…">
+        <select id="sort">
+          <option value="value">Valeur ↓</option>
+          <option value="recent">Récents</option>
+          <option value="name">Nom</option>
+        </select>
+      </div>
+      <ul id="list" class="cards"></ul>
+    </section>
+
+    <!-- AJOUT -->
+    <section id="view-add" class="view">
+      <label class="field">Source
+        <select id="source"></select>
+      </label>
+      <form id="search-form" class="row">
+        <input id="q" type="search" placeholder="Nom ou numéro (ex. pikachu, GD01-001)" autocomplete="off">
+        <button type="submit">Chercher</button>
+      </form>
+      <div id="search-status" class="muted small"></div>
+      <ul id="results" class="cards"></ul>
+      <button id="manual-btn" class="ghost hidden">Saisir la carte à la main</button>
+    </section>
+
+    <!-- RÉGLAGES -->
+    <section id="view-settings" class="view">
+      <button id="refresh">Mettre à jour les prix</button>
+      <div id="refresh-status" class="muted small"></div>
+      <h2>Sauvegarde</h2>
+      <p class="muted small">La collection est stockée sur cet appareil. Exporte régulièrement.</p>
+      <div class="row">
+        <button id="export" class="ghost">Exporter (JSON)</button>
+        <label class="ghost button">Importer<input id="import" type="file" accept="application/json" hidden></label>
+      </div>
+      <h2>Sources de prix</h2>
+      <div id="data-info" class="muted small"></div>
+      <p class="muted small">Pokémon FR : TCGdex (prix Cardmarket, €). Pokémon JP, Gundam, Dragon Ball : TCGplayer via tcgcsv.com ($ convertis en €, taux BCE). Cartes chinoises : prix saisi à la main.</p>
+    </section>
+  </main>
+
+  <nav class="tabs">
+    <button data-view="collection" class="active">Collection</button>
+    <button data-view="add">Ajouter</button>
+    <button data-view="settings">Réglages</button>
+  </nav>
+
+  <dialog id="dlg">
+    <form method="dialog" id="dlg-form">
+      <div id="dlg-body"></div>
+      <div class="row end">
+        <button value="delete" id="dlg-delete" class="danger hidden">Supprimer</button>
+        <button value="cancel" class="ghost" formnovalidate>Annuler</button>
+        <button value="ok" id="dlg-ok">Enregistrer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="app.js" type="module"></script>
+</body>
+</html>
