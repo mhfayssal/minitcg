@@ -14,23 +14,32 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
-  build-deploy:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Récupérer les catalogues et les prix
+        run: node scripts/build-prices.mjs
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+  # Job séparé : évite l'erreur intermittente « No artifacts named github-pages »
+  # quand le déploiement démarre avant que l'artefact soit visible.
+  deploy:
+    needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - name: Récupérer les prix
-        run: node scripts/build-prices.mjs
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: public
       - id: deploy
         uses: actions/deploy-pages@v4
+        with:
+          timeout: 600000
