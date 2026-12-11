@@ -10,12 +10,15 @@ const CFG = {
 // - Pokémon : "025/165", "182/165" (secrètes), "GG35/GG70" ignoré
 // - Codes Bandai : "GD01-001", "ST02-005" (Gundam), "FB01-139", "FS03-12" (DB Fusion World), "BT12-136" (DB Masters)
 export function parseNumbers(raw) {
-  let text = String(raw ?? '').toUpperCase().replace(/[|\\]/g, '/');
+  let text = String(raw ?? '').toUpperCase().replace(/[\\⁄∕／]/g, '/').replace(/(?<=\d)\s*[|](?=\s*\d)/g, '/');
   // corrige les confusions OCR (O→0, I/L→1) quand elles touchent des chiffres ; 2 passes pour "OO1"
   for (let i = 0; i < 2; i++) {
     text = text
       .replace(/(?<=\d)[OQD](?=[\dOQ/-])|(?<=[\d/-])[OQ](?=[\dOQ])/g, '0')
-      .replace(/(?<=\d)[IL](?=[\d/-])|(?<=[\d/-])[IL](?=\d)/g, '1');
+      .replace(/(?<=\d)[IL|!](?=[\d/-])|(?<=[\d/-])[IL|!](?=\d)/g, '1')
+      .replace(/(?<=\/\d{1,2})[IL|!](?![A-Z\d])/g, '1') // "034/08l" en fin de numéro
+      .replace(/(?<=\d)[S](?=[\d/])|(?<=\/)[S](?=\d)/g, "5")
+      .replace(/(?<=\d)[B](?=\d)/g, '8');
   }
   const pokemon = [];
   for (const m of text.matchAll(/(?<![\d/])(\d{1,3})\s*\/\s*(\d{2,3})(?![\d/])/g)) {
@@ -23,7 +26,8 @@ export function parseNumbers(raw) {
     if (n > 0 && total >= 10 && n <= total * 2) pokemon.push({ n, total, raw: `${m[1]}/${m[2]}` });
   }
   const codes = [];
-  for (const m of text.matchAll(/(?<![A-Z\d])([A-Z]{1,4})\s?(\d{1,2})\s*[-–—]\s*(\d{2,3})(?!\d)/g)) {
+  // préfixes Bandai connus uniquement : évite les faux positifs dans le texte japonais
+  for (const m of text.matchAll(/(?<![A-Z\d])(GD|ST|BT|SD|EX|EB|TB|DB|FB|FS|FP|EXB|SB)\s?(\d{1,2})\s*[-–—]\s*(\d{2,3})(?!\d)/g)) {
     codes.push(`${m[1]}${m[2].padStart(2, '0')}-${m[3]}`);
   }
   const uniq = (arr, key) => [...new Map(arr.map((x) => [key(x), x])).values()];
@@ -45,25 +49,28 @@ async function toBitmap(file) {
 }
 
 // Recadre (fractions de hauteur), agrandit, passe en niveaux de gris contrastés : l'OCR lit bien mieux.
-function prepare(bmp, fromY = 0, toY = 1, targetW = 1400) {
-  const sy = Math.round(bmp.height * fromY);
-  const sh = Math.round(bmp.height * (toY - fromY));
-  const scale = Math.min(3, targetW / bmp.width);
+function prepare(bmp, { y0 = 0, y1 = 1, x0 = 0, x1 = 1, targetW = 1400 } = {}) {
+  const sx = Math.round(bmp.width * x0), sw = Math.round(bmp.width * (x1 - x0));
+  const sy = Math.round(bmp.height * y0), sh = Math.round(bmp.height * (y1 - y0));
+  const scale = Math.min(4, targetW / sw);
   const c = document.createElement('canvas');
-  c.width = Math.round(bmp.width * scale);
+  c.width = Math.round(sw * scale);
   c.height = Math.round(sh * scale);
   const ctx = c.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(bmp, 0, sy, bmp.width, sh, 0, 0, c.width, c.height);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, c.width, c.height);
   const img = ctx.getImageData(0, 0, c.width, c.height);
   const d = img.data;
-  let min = 255, max = 0;
+  // niveaux de gris + étirement du contraste entre les percentiles 2 et 98 (robuste au fond noir et aux reflets)
   const g = new Uint8ClampedArray(d.length / 4);
+  const hist = new Uint32Array(256);
   for (let i = 0, j = 0; i < d.length; i += 4, j++) {
     const v = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000;
     g[j] = v;
-    if (v < min) min = v;
-    if (v > max) max = v;
+    hist[g[j]]++;
   }
+  const pick = (q) => { let acc = 0; for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= g.length * q) return v; } return 255; };
+  const min = pick(0.02), max = pick(0.98);
   const span = max - min || 1;
   for (let i = 0, j = 0; i < d.length; i += 4, j++) {
     const v = ((g[j] - min) * 255) / span;
@@ -114,9 +121,18 @@ export async function scanCard(file, onProgress) {
   const thumb = await thumbnail(bmp);
   onProgress?.({ status: 'Préparation du moteur de lecture', progress: 0 });
   const worker = await getWorker();
+  // Plusieurs lectures, de la plus ciblée à la plus large : on s'arrête dès qu'un numéro est trouvé.
+  // Le numéro est en bas à gauche (Pokémon, Dragon Ball) ou en bas (Gundam) ; PSM 11 = texte épars.
+  const passes = [
+    { crop: { y0: 0.6, y1: 1, x0: 0, x1: 0.6, targetW: 1800 }, psm: '11' },
+    { crop: { y0: 0.55, y1: 1, targetW: 1800 }, psm: '11' },
+    { crop: { y0: 0.55, y1: 1, x0: 0.35, x1: 1, targetW: 1800 }, psm: '11' },
+    { crop: { targetW: 1600 }, psm: '3' },
+  ];
   let text = '';
-  for (const [from, to] of [[0.62, 1], [0, 1]]) {
-    const { data } = await worker.recognize(prepare(bmp, from, to));
+  for (const { crop, psm } of passes) {
+    await worker.setParameters({ tessedit_pageseg_mode: psm });
+    const { data } = await worker.recognize(prepare(bmp, crop));
     text += `\n${data.text}`;
     const found = parseNumbers(text);
     if (found.pokemon.length || found.codes.length) return { ...found, text, thumb };
