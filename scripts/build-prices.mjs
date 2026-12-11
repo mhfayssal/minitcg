@@ -1,6 +1,6 @@
 // Génère public/data/*.json à partir de tcgcsv.com (miroir quotidien des prix TCGplayer)
 // + le taux USD→EUR de la BCE. Lancé chaque nuit par GitHub Actions. Node 20+, aucune dépendance.
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 
 const OUT = new URL('../public/data/', import.meta.url);
 const BASE = 'https://tcgcsv.com/tcgplayer';
@@ -63,10 +63,64 @@ async function fetchUsdToEur() {
   return 0.92; // valeur de secours
 }
 
+// ---------- Catalogue Pokémon FR / EN depuis TCGdex ----------
+const TCGDEX = 'https://api.tcgdex.net/v2';
+export const baseName = (n) => String(n ?? '').replace(/\s*[-–(\[].*$/, '').trim().toLowerCase();
+
+// Format compact identique aux index TCGplayer : [id, nom, set, numéro, rareté, prix, autres noms, image]
+export function buildTcgdex(cards, sets) {
+  const byId = new Map(sets.map((s) => [s.id, s]));
+  return cards.map((c) => {
+    const setId = c.id.slice(0, c.id.lastIndexOf('-'));
+    const set = byId.get(setId);
+    const official = set?.cardCount?.official;
+    const number = official && /^\d+$/.test(c.localId) ? `${c.localId}/${String(official).padStart(3, '0')}` : c.localId;
+    return [c.id, c.name, set?.name ?? setId, number, '', {}, '', c.image ?? ''];
+  });
+}
+
+async function buildPokemonCatalogs(meta) {
+  const names = {};
+  for (const lang of ['fr', 'en']) {
+    try {
+      const [cards, sets] = await Promise.all([getJson(`${TCGDEX}/${lang}/cards`), getJson(`${TCGDEX}/${lang}/sets`)]);
+      const rows = buildTcgdex(cards, sets);
+      names[lang] = new Map(cards.map((c) => [c.id, c.name]));
+      // chaque carte est aussi trouvable par son nom dans l'autre langue (Dracaufeu ↔ Charizard)
+      await writeFile(new URL(`pokemon-${lang}.json`, OUT), JSON.stringify({ currency: 'EUR', cards: rows }));
+      meta.games[`pokemon-${lang}`] = { label: `Pokémon ${lang.toUpperCase()}`, cards: rows.length };
+      console.log(`✔ Pokémon ${lang.toUpperCase()} (TCGdex) : ${sets.length} sets, ${rows.length} cartes`);
+    } catch (e) {
+      console.warn(`⚠ TCGdex ${lang} indisponible : ${e.message}`);
+    }
+  }
+  // dictionnaire nom anglais → nom français, pour chercher les cartes JP/EN avec les noms FR
+  const enToFr = new Map();
+  if (names.fr && names.en) {
+    for (const [id, en] of names.en) {
+      const fr = names.fr.get(id);
+      if (fr && fr !== en) enToFr.set(baseName(en), baseName(fr));
+    }
+  }
+  return enToFr;
+}
+
 async function main() {
   await mkdir(OUT, { recursive: true });
-  const { results: categories } = await getJson(`${BASE}/categories`);
   const meta = { updated: new Date().toISOString(), usdToEur: await fetchUsdToEur(), games: {} };
+  const enToFr = await buildPokemonCatalogs(meta);
+  if (enToFr.size) {
+    for (const lang of ['en']) {
+      // ajoute le nom FR aux cartes EN pour la recherche
+      const file = new URL(`pokemon-${lang}.json`, OUT);
+      try {
+        const data = JSON.parse(await readFile(file, 'utf8'));
+        for (const r of data.cards) r[6] = enToFr.get(baseName(r[1])) ?? '';
+        await writeFile(file, JSON.stringify(data));
+      } catch {}
+    }
+  }
+  const { results: categories } = await getJson(`${BASE}/categories`);
 
   for (const game of GAMES) {
     const cat = categories.find((c) => game.match.test(c.name) || game.match.test(c.displayName ?? ''));
@@ -87,6 +141,7 @@ async function main() {
       await sleep(DELAY_MS);
     }
     const cards = buildGame(groups, productsByGroup, pricesByGroup);
+    if (game.key === 'pokemon-jp') for (const r of cards) r[6] = enToFr.get(baseName(r[1])) ?? '';
     await writeFile(new URL(`${game.key}.json`, OUT), JSON.stringify({ currency: 'USD', cards }));
     meta.games[game.key] = { label: game.label, categoryId: cat.categoryId, cards: cards.length };
     console.log(`✔ ${game.label} (cat ${cat.categoryId}) : ${groups.length} sets, ${cards.length} cartes`);
