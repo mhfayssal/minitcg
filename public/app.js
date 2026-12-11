@@ -39,7 +39,7 @@ const HOLO_FROM = 20; // une carte cotée au-delà de 20 € reçoit le reflet h
 // ---------- État ----------
 let collection = (await load('collection')) ?? [];
 let history = (await load('history')) ?? [];
-const prefs = { layout: 'grid', period: 30, source: 'pokemon-fr', ...((await load('prefs')) ?? {}) };
+const prefs = { layout: 'grid', period: 30, source: 'all', ...((await load('prefs')) ?? {}) };
 let meta = { usdToEur: 0.92 };
 let gameFilter = 'Tous';
 const indexCache = {};
@@ -564,37 +564,78 @@ function openForm({ card, isNew, variants = [], title }) {
 }
 
 // ---------- Recherche ----------
+// Pokémon FR/EN, Pokémon JP, Gundam et Dragon Ball sont des catalogues complets générés chaque nuit (data/*.json) :
+// la recherche se fait dans le téléphone, sans accent ni majuscule, par nom (FR ou EN), set ou numéro.
+const ALL = 'all';
 function renderSources() {
-  $('#sources').innerHTML = Object.entries(SOURCES)
+  const entries = [[ALL, { label: 'Tous les jeux' }], ...Object.entries(SOURCES)];
+  $('#sources').innerHTML = entries
     .map(([k, s]) => `<button type="button" role="radio" aria-checked="${k === prefs.source}" data-s="${k}" class="${k === prefs.source ? 'on' : ''}">${esc(s.label)}</button>`).join('');
 }
 
-async function search(q) {
-  const key = prefs.source;
+function rowFromIndex(key, r) {
+  const img = r[7] ? `${r[7]}/low.webp` : SOURCES[key].kind === 'tcgdex' ? '' : tcgImg(r[0]);
+  return { key, refId: r[0], name: r[1], set: r[2], number: r[3], rarity: r[4], prices: r[5], img };
+}
+
+function matcher(q) {
+  const terms = norm(q).split(/\s+/).filter(Boolean);
+  const nameQ = terms.filter((t) => !/^\d+$/.test(t)).join(' ');
+  return (r) => {
+    const hay = norm(`${r[1]} ${r[6] || ''} ${r[2]} ${r[3]}`);
+    const nums = String(r[3]).match(/\d+/g) ?? [];
+    for (const t of terms) {
+      if (hay.includes(t)) continue;
+      if (/^\d+$/.test(t) && nums.some((n) => Number(n) === Number(t))) continue;
+      return -1;
+    }
+    // score : nom exact, puis nom qui commence par la recherche, puis le reste
+    const n1 = norm(r[1]), n2 = norm(r[6] || '');
+    return nameQ && (n1 === nameQ || n2 === nameQ) ? 0 : nameQ && (n1.startsWith(nameQ) || n2.startsWith(nameQ)) ? 1 : 2;
+  };
+}
+
+async function apiSearch(key, q) {
   const src = SOURCES[key];
+  const r = await fetch(`${TCGDEX}/${src.tcgdexLang}/cards?name=${encodeURIComponent(q.trim())}`);
+  const list = r.ok ? await r.json() : [];
+  return list.slice(0, 60).map((c) => ({ key, refId: c.id, name: c.name, set: c.id.slice(0, c.id.lastIndexOf('-')), number: c.localId, img: c.image ? `${c.image}/low.webp` : '' }));
+}
+
+async function search(q) {
+  const sel = prefs.source;
+  const keys = sel === ALL ? Object.keys(SOURCES) : [sel];
   const status = $('#search-status');
   $('#results').innerHTML = '';
   $('#scan-preview').classList.add('hidden');
   if (!q.trim()) return;
-  status.textContent = 'Recherche…';
-  try {
-    let rows = [];
-    if (src.kind === 'tcgdex') {
-      const r = await fetch(`${TCGDEX}/${src.tcgdexLang}/cards?name=${encodeURIComponent(q.trim())}`);
-      const list = r.ok ? await r.json() : [];
-      rows = list.slice(0, 60).map((c) => ({ key, refId: c.id, name: c.name, set: c.id.split('-')[0], number: c.localId, img: c.image ? `${c.image}/low.webp` : '' }));
-    } else {
+  status.textContent = sel === ALL ? 'Recherche dans tous les jeux…' : 'Recherche…';
+  const match = matcher(q);
+  const found = [];
+  let missing = 0;
+  await Promise.all(keys.map(async (key) => {
+    try {
       const idx = await loadIndex(key);
-      const terms = norm(q).split(/\s+/).filter(Boolean);
-      rows = idx.cards.filter((r) => { const h = norm(`${r[1]} ${r[2]} ${r[3]}`); return terms.every((t) => h.includes(t)); })
-        .slice(0, 60)
-        .map((r) => ({ key, refId: r[0], name: r[1], set: r[2], number: r[3], rarity: r[4], prices: r[5], img: tcgImg(r[0]) }));
+      for (const r of idx.cards) {
+        const score = match(r);
+        if (score >= 0) found.push({ score, row: rowFromIndex(key, r) });
+      }
+    } catch {
+      if (SOURCES[key].kind === 'tcgdex') { // catalogue pas encore généré : recherche en ligne
+        try { (await apiSearch(key, q)).forEach((row) => found.push({ score: 1, row })); } catch { missing++; }
+      } else missing++;
     }
-    status.textContent = rows.length ? `${rows.length === 60 ? 'Plus de 60' : rows.length} résultat${rows.length > 1 ? 's' : ''}. Touche la bonne carte.` : `Aucune carte « ${q} » dans ${src.label}. Essaie un autre nom ou une autre source.`;
-    renderResults(rows);
-  } catch (e) {
-    status.textContent = e.message;
-  }
+  }));
+  const order = Object.keys(SOURCES);
+  found.sort((a, b) => a.score - b.score || order.indexOf(a.row.key) - order.indexOf(b.row.key) || a.row.name.localeCompare(b.row.name));
+  const rows = found.slice(0, 80).map((f) => f.row);
+  const label = sel === ALL ? 'tous les jeux' : SOURCES[sel].label;
+  status.textContent = rows.length
+    ? `${found.length > 80 ? `${found.length} cartes, les 80 plus proches affichées. Ajoute le set ou le numéro pour affiner.` : `${rows.length} carte${rows.length > 1 ? 's' : ''}.`} Touche la bonne.`
+    : missing === keys.length
+      ? "Les catalogues ne sont pas encore disponibles : lance le workflow « Prix + déploiement » sur GitHub."
+      : `Rien pour « ${q} » dans ${label}. Essaie le nom anglais, le numéro seul (ex. 25) ou un autre jeu.`;
+  renderResults(rows, sel === ALL || rows.some((r) => r.key !== sel));
 }
 
 function renderResults(rows, withSource = false) {
@@ -661,12 +702,13 @@ async function findPokemonDex(key, n, total) {
 }
 
 async function findInIndex(key, match) {
-  try {
-    const idx = await loadIndex(key);
-    return idx.cards.filter((r) => match(String(r[3]).toUpperCase().replace(/\s/g, ''))).slice(0, 30)
-      .map((r) => ({ key, refId: r[0], name: r[1], set: r[2], number: r[3], rarity: r[4], prices: r[5], img: tcgImg(r[0]) }));
-  } catch { return []; }
+  const idx = await loadIndex(key);
+  return idx.cards.filter((r) => match(String(r[3]).toUpperCase().replace(/\s/g, ''))).slice(0, 30).map((r) => rowFromIndex(key, r));
 }
+const sameNumber = (n, total) => (numStr) => {
+  const m = numStr.match(/^0*(\d+)\/0*(\d+)$/);
+  return m && Number(m[1]) === n && Number(m[2]) === total;
+};
 
 async function onScan(file) {
   const status = $('#search-status');
@@ -687,16 +729,13 @@ async function onScan(file) {
     let rows = [];
     for (const { n, total } of res.pokemon) {
       // on cherche en FR, EN et JP ; la langue sélectionnée passe en premier
-      for (const k of ['pokemon-fr', 'pokemon-en']) rows.push(...await findPokemonDex(k, n, total).catch(() => []));
-      {
-        rows.push(...await findInIndex('pokemon-jp', (numStr) => {
-          const m = numStr.match(/^0*(\d+)\/0*(\d+)$/);
-          return m && Number(m[1]) === n && Number(m[2]) === total;
-        }));
+      for (const k of ['pokemon-fr', 'pokemon-en']) {
+        rows.push(...await findInIndex(k, sameNumber(n, total)).catch(() => findPokemonDex(k, n, total).catch(() => [])));
       }
+      rows.push(...await findInIndex('pokemon-jp', sameNumber(n, total)).catch(() => []));
     }
     for (const code of res.codes) {
-      for (const key of ['gundam', 'dbs-fw', 'dbs-masters']) rows.push(...await findInIndex(key, (numStr) => numStr === code || numStr.startsWith(code)));
+      for (const key of ['gundam', 'dbs-fw', 'dbs-masters']) rows.push(...await findInIndex(key, (numStr) => numStr === code || numStr.startsWith(code)).catch(() => []));
     }
     rows.sort((x, y) => (y.key === sel) - (x.key === sel));
     const read = [...res.pokemon.map((p) => p.raw), ...res.codes].join(', ');
@@ -770,6 +809,7 @@ $('#sources').onclick = (e) => {
   const b = e.target.closest('[data-s]');
   if (!b) return;
   prefs.source = b.dataset.s;
+  buzz(6);
   savePrefs();
   renderSources();
   if ($('#q').value.trim()) search($('#q').value);
