@@ -46,8 +46,8 @@ export function buildGame(groups, productsByGroup, pricesByGroup) {
     for (const p of productsByGroup.get(g.groupId) ?? []) {
       const number = ext(p, 'Number');
       if (!number) continue; // on garde les cartes, pas le scellé (boosters, displays…)
-      // Format compact : [id, nom, set, numéro, rareté, {variante: prix USD}]
-      cards.push([p.productId, p.name, g.name, number, ext(p, 'Rarity'), prices.get(p.productId) ?? {}]);
+      // Format compact : [id, nom, set, numéro, rareté, {variante: prix USD}, nom FR, image, code du set]
+      cards.push([p.productId, p.name, g.name, number, ext(p, 'Rarity'), prices.get(p.productId) ?? {}, '', '', (g.abbreviation ?? '').toUpperCase()]);
     }
   }
   return cards;
@@ -75,7 +75,7 @@ export function buildTcgdex(cards, sets) {
     const set = byId.get(setId);
     const official = set?.cardCount?.official;
     const number = official && /^\d+$/.test(c.localId) ? `${c.localId}/${String(official).padStart(3, '0')}` : c.localId;
-    return [c.id, c.name, set?.name ?? setId, number, '', {}, '', c.image ?? ''];
+    return [c.id, c.name, set?.name ?? setId, number, '', {}, '', c.image ?? '', (set?.abbr ?? '').toUpperCase()];
   });
 }
 
@@ -84,6 +84,12 @@ async function buildPokemonCatalogs(meta) {
   for (const lang of ['fr', 'en']) {
     try {
       const [cards, sets] = await Promise.all([getJson(`${TCGDEX}/${lang}/cards`), getJson(`${TCGDEX}/${lang}/sets`)]);
+      // code imprimé sur les cartes (MEW, PAR…), seulement dans la fiche détaillée du set
+      for (let i = 0; i < sets.length; i += 8) {
+        await Promise.all(sets.slice(i, i + 8).map(async (st) => {
+          try { const full = await getJson(`${TCGDEX}/${lang}/sets/${encodeURIComponent(st.id)}`, 1); st.abbr = full.abbreviation?.official ?? ''; } catch {}
+        }));
+      }
       const rows = buildTcgdex(cards, sets);
       names[lang] = new Map(cards.map((c) => [c.id, c.name]));
       // chaque carte est aussi trouvable par son nom dans l'autre langue (Dracaufeu ↔ Charizard)

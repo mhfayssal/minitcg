@@ -132,7 +132,7 @@ input, select, textarea {
 .big-card.live { transition: none; }
 
 /* ---------- Ajouter ---------- */
-.scan-cta { display: flex; gap: 14px; align-items: center; padding: 18px; border-radius: 20px; cursor: pointer;
+.scan-cta { width: 100%; border: 0; font: inherit; text-align: left; display: flex; gap: 14px; align-items: center; padding: 18px; border-radius: 20px; cursor: pointer;
   background: var(--foil); color: var(--ink); margin-top: 4px; }
 .scan-cta strong { display: block; font-size: 18px; }
 .scan-cta small { font-size: 14px; opacity: .8; }
@@ -224,6 +224,29 @@ input, select, textarea {
 .vault::before, .vault::after { content: ""; position: absolute; width: 58px; aspect-ratio: 63/88; border-radius: 6px; top: 4px; }
 .vault::before { left: 16px; background: var(--sleeve-2); transform: rotate(-10deg); }
 .vault::after { left: 46px; background: var(--foil); transform: rotate(8deg); box-shadow: 0 10px 24px -8px rgba(185,162,255,.5); }
+
+/* ---------- Scanner caméra ---------- */
+.scanner { border: 0; padding: 0; margin: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; background: #000; color: #fff; overflow: hidden; }
+.scanner::backdrop { background: #000; }
+.scanner video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.scan-frame { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%);
+  width: min(78vw, calc(62dvh * 63 / 88)); aspect-ratio: 63/88; border-radius: 18px;
+  box-shadow: 0 0 0 200vmax rgba(10, 9, 20, .62); outline: 2px solid rgba(255,255,255,.85); transition: outline-color .2s; }
+.scan-zone { position: absolute; left: 0; right: 0; bottom: 0; height: 24%; border-radius: 0 0 18px 18px;
+  background: linear-gradient(180deg, transparent, rgba(185,162,255,.18)); border-top: 2px dashed rgba(255,255,255,.55); overflow: hidden; }
+.scan-zone::after { content: ""; position: absolute; left: 8%; right: 8%; height: 2px; top: 10%; background: var(--foil); box-shadow: 0 0 14px #b9a2ff;
+  animation: sweep 1.6s ease-in-out infinite alternate; }
+@keyframes sweep { to { top: 85%; } }
+.scanner.done .scan-frame { outline: 4px solid var(--up); }
+.scan-top { position: absolute; top: calc(14px + env(safe-area-inset-top)); left: 14px; right: 14px; display: flex; justify-content: space-between; }
+.round-btn { width: 46px; height: 46px; border-radius: 50%; border: 0; background: rgba(23,21,42,.7); color: #fff; font-size: 18px; backdrop-filter: blur(8px); }
+.round-btn.on { background: #ffe6a3; color: var(--ink); }
+.scan-hint { position: absolute; left: 0; right: 0; top: calc(46% + min(39vw * 88 / 63, 31dvh) + 18px); text-align: center; margin: 0; padding: 0 24px;
+  font-weight: 600; text-shadow: 0 1px 8px #000; }
+.scan-bottom { position: absolute; left: 0; right: 0; bottom: calc(24px + env(safe-area-inset-bottom)); display: flex; justify-content: center; }
+.scan-bottom .btn.ghost { background: rgba(23,21,42,.7); backdrop-filter: blur(8px); }
+.results li.best { outline: 2px solid #b9a2ff; }
+.best-tag { display: inline-block; font-size: 11px; font-weight: 700; color: var(--ink); background: var(--foil); border-radius: 6px; padding: 1px 6px; margin-bottom: 3px; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
