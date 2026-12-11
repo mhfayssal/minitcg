@@ -1,0 +1,212 @@
+// Compte facultatif et synchronisation du classeur avec Firebase (Google + Firestore).
+// Le classeur reste stocké sur l'appareil ; le compte sert de sauvegarde et de synchro entre appareils.
+// Données : users/{uid}/cards/{uid carte} (un document par carte) et users/{uid}/meta/history.
+
+export const firebaseConfig = {
+  apiKey: 'AIzaSyB39e3bV00GMLITUSIZa47CUENhKw_bUqk',
+  authDomain: 'minitcg-bb0b0.firebaseapp.com',
+  projectId: 'minitcg-bb0b0',
+  storageBucket: 'minitcg-bb0b0.firebasestorage.app',
+  messagingSenderId: '973700907507',
+  appId: '1:973700907507:web:5918da0cee8e86cd195286',
+};
+const CDN = globalThis.FIREBASE_CDN ?? 'https://www.gstatic.com/firebasejs/13.5.0';
+const FLAG = 'classeur-sync';
+
+// ---------- Logique pure (testable sans Firebase) ----------
+const clean = (c) => JSON.parse(JSON.stringify(c)); // Firestore refuse les undefined
+
+// Fusion à la première connexion : union par uid, la version modifiée le plus récemment gagne.
+export function mergeCollections(local, remote) {
+  const byUid = new Map(local.map((c) => [c.uid, c]));
+  for (const r of remote) {
+    const l = byUid.get(r.uid);
+    if (!l || (r.updatedAt ?? 0) > (l.updatedAt ?? 0)) byUid.set(r.uid, r);
+  }
+  return [...byUid.values()];
+}
+
+// Ce qui a changé depuis la dernière synchro : cartes à envoyer, uid à supprimer.
+export function diffForPush(collection, synced, now = Date.now()) {
+  const upserts = [];
+  const seen = new Set();
+  for (const c of collection) {
+    seen.add(c.uid);
+    const { updatedAt, ...rest } = c;
+    const sig = JSON.stringify(rest);
+    if (synced.get(c.uid) !== sig) {
+      c.updatedAt = now;
+      upserts.push({ card: clean(c), sig });
+    }
+  }
+  const deletes = [...synced.keys()].filter((uid) => !seen.has(uid));
+  return { upserts, deletes };
+}
+const sigOf = (c) => { const { updatedAt, ...rest } = c; return JSON.stringify(rest); };
+
+export function mergeHistory(a = [], b = []) {
+  const m = new Map(b.map((h) => [h.day, h]));
+  for (const h of a) m.set(h.day, h); // l'appareil gagne pour un même jour
+  return [...m.values()].sort((x, y) => x.day.localeCompare(y.day)).slice(-730);
+}
+
+// ---------- Firebase ----------
+let fbP = null;
+function loadFirebase() {
+  fbP ??= Promise.all([
+    import(`${CDN}/firebase-app.js`),
+    import(`${CDN}/firebase-auth.js`),
+    import(`${CDN}/firebase-firestore.js`),
+  ]).then(([appM, A, F]) => {
+    const app = appM.initializeApp(firebaseConfig);
+    return { auth: A.getAuth(app), db: F.getFirestore(app), A, F };
+  }).catch((e) => { fbP = null; throw e; });
+  return fbP;
+}
+
+export function createSync({ getCollection, getHistory, applyRemote, onState }) {
+  let user = null;
+  let synced = new Map();
+  let unsub = [];
+  let timer = null;
+  let pushing = false;
+  let again = false;
+  let state = 'off';
+  const set = (s, extra = {}) => { state = s; onState?.({ state: s, user, ...extra }); };
+
+  async function attach(u) {
+    if (user?.uid === u.uid) return;
+    user = u;
+    const { db, F } = await loadFirebase();
+    set('syncing');
+    const cardsRef = F.collection(db, 'users', u.uid, 'cards');
+    const histRef = F.doc(db, 'users', u.uid, 'meta', 'history');
+    try {
+      const [snap, hist] = await Promise.all([F.getDocs(cardsRef), F.getDoc(histRef)]);
+      const remote = snap.docs.map((d) => d.data());
+      synced = new Map(remote.map((c) => [c.uid, sigOf(c)]));
+      const merged = mergeCollections(getCollection(), remote);
+      const history = mergeHistory(getHistory(), hist.exists() ? hist.data().items : []);
+      await applyRemote(merged, history, { first: true, added: merged.length - getCollection().length });
+      await push(true);
+    } catch (e) {
+      set('error', { message: e.message });
+      return;
+    }
+    // changements venant des autres appareils
+    unsub.push(F.onSnapshot(cardsRef, (s) => {
+      if (s.metadata.hasPendingWrites) return;
+      let col = getCollection();
+      let changed = false;
+      for (const ch of s.docChanges()) {
+        const r = ch.doc.data();
+        const id = ch.doc.id;
+        if (ch.type === 'removed') {
+          if (!synced.has(id)) continue;
+          synced.delete(id);
+          col = col.filter((c) => c.uid !== id);
+          changed = true;
+        } else {
+          const sig = sigOf(r);
+          if (synced.get(id) === sig) continue;
+          synced.set(id, sig);
+          const local = col.find((c) => c.uid === id);
+          if (!local || (r.updatedAt ?? 0) >= (local.updatedAt ?? 0)) {
+            col = local ? col.map((c) => (c.uid === id ? r : c)) : [...col, r];
+            changed = true;
+          }
+        }
+      }
+      if (changed) applyRemote(col, null, { first: false });
+    }, (e) => set('error', { message: e.message })));
+  }
+
+  async function push(force = false) {
+    if (!user) return;
+    if (pushing) { again = true; return; }
+    pushing = true;
+    const { db, F } = await loadFirebase();
+    try {
+      const { upserts, deletes } = diffForPush(getCollection(), synced);
+      if (upserts.length || deletes.length || force) set('syncing');
+      const ops = [
+        ...upserts.map((u) => (b) => b.set(F.doc(db, 'users', user.uid, 'cards', u.card.uid), u.card)),
+        ...deletes.map((id) => (b) => b.delete(F.doc(db, 'users', user.uid, 'cards', id))),
+      ];
+      for (let i = 0; i < ops.length; i += 400) {
+        const batch = F.writeBatch(db);
+        ops.slice(i, i + 400).forEach((op) => op(batch));
+        await batch.commit();
+      }
+      upserts.forEach((u) => synced.set(u.card.uid, u.sig));
+      deletes.forEach((id) => synced.delete(id));
+      await F.setDoc(F.doc(db, 'users', user.uid, 'meta', 'history'), { items: getHistory().slice(-730), updatedAt: Date.now() });
+      set('ok', { at: Date.now() });
+    } catch (e) {
+      set(navigator.onLine === false ? 'offline' : 'error', { message: e.message });
+    } finally {
+      pushing = false;
+      if (again) { again = false; schedule(); }
+    }
+  }
+
+  function schedule() {
+    if (!user) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => push(), 1200);
+  }
+
+  let listening = false;
+  async function listen() {
+    if (listening) return;
+    listening = true;
+    const { auth, A } = await loadFirebase();
+    A.onAuthStateChanged(auth, (u) => {
+      if (u) attach(u);
+      else if (user) { detach(); set('off'); }
+    });
+  }
+
+  async function start() {
+    if (localStorage.getItem(FLAG) !== '1') { set('off'); return; }
+    try { await listen(); } catch (e) { set('offline', { message: e.message }); }
+  }
+
+  async function signIn() {
+    const { auth, A } = await loadFirebase();
+    const provider = new A.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    localStorage.setItem(FLAG, '1');
+    let cred;
+    try {
+      cred = await A.signInWithPopup(auth, provider);
+    } catch (e) {
+      if (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment') {
+        return A.signInWithRedirect(auth, provider);
+      }
+      if (!user) localStorage.removeItem(FLAG);
+      throw e;
+    }
+    if (cred?.user) {
+      await attach(cred.user);
+      listen();
+    }
+  }
+
+  function detach() {
+    unsub.forEach((f) => f());
+    unsub = [];
+    user = null;
+    synced = new Map();
+  }
+
+  async function signOut() {
+    const { auth, A } = await loadFirebase();
+    detach();
+    localStorage.removeItem(FLAG);
+    await A.signOut(auth);
+    set('off');
+  }
+
+  return { start, signIn, signOut, schedule, get user() { return user; }, get state() { return state; } };
+}

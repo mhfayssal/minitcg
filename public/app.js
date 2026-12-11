@@ -1,5 +1,6 @@
 // Classeur — suivi de collection TCG, sans backend. Tout est stocké dans IndexedDB sur l'appareil.
 import { scanCard, thumbnail } from './scan.js';
+import { createSync } from './sync.js';
 
 // ---------- Stockage ----------
 const dbp = new Promise((res, rej) => {
@@ -54,7 +55,8 @@ const tcgImg = (id) => `https://tcgplayer-cdn.tcgplayer.com/product/${id}_200w.j
 const today = () => new Date().toISOString().slice(0, 10);
 const fmtDay = (d) => new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
 const buzz = (ms = 12) => navigator.vibrate?.(ms);
-const persist = () => save('collection', collection);
+let sync = null;
+const persist = () => save('collection', collection).then(() => sync?.schedule());
 const savePrefs = () => save('prefs', prefs);
 
 const owned = () => collection.filter((c) => c.list !== 'wish');
@@ -125,6 +127,7 @@ async function snapshot() {
   history.push({ day: today(), total: Math.round(totalEur() * 100) / 100 });
   history = history.slice(-730);
   await save('history', history);
+  sync?.schedule();
 }
 
 let refreshing = false;
@@ -834,6 +837,96 @@ $('#scan-input').onchange = (e) => {
 $('#refresh').onclick = () => refreshPrices();
 $('#export').onclick = exportJson;
 $('#import').onchange = (e) => e.target.files[0] && importJson(e.target.files[0]);
+$('#import-btn').addEventListener('click', (e) => {
+  if (sync.user || $('#import-btn').dataset.asked) return;
+  e.preventDefault();
+  $('#import-btn').dataset.asked = '1';
+  openAccountSheet('import');
+});
+
+// ---------- Compte et synchronisation ----------
+const G_LOGO = '<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.5l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.8 6C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 7l7.4 5.7c4.3-4 6.9-9.9 6.9-17.2z"/><path fill="#FBBC05" d="M10.5 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.2.8-4.7l-7.8-6C1 16.6 0 20.2 0 24s1 7.4 2.7 10.7l7.8-6z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.8 6C6.6 42.6 14.6 48 24 48z"/></svg>';
+
+async function doSignIn() {
+  try {
+    await sync.signIn();
+  } catch (e) {
+    if (e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') toast(`Connexion impossible : ${e.code ?? e.message}`);
+  }
+}
+
+function openAccountSheet(reason = 'welcome') {
+  localStorage.setItem('classeur-welcome', '1');
+  $('#sheet-body').innerHTML = `
+    <div class="sheet-inner account-sheet">
+      <div class="grabber"></div>
+      <div class="vault" aria-hidden="true"></div>
+      <h2>${reason === 'import' ? 'Connecte-toi avant d’importer' : 'Garde ton classeur à l’abri'}</h2>
+      <p class="hint">${reason === 'import'
+        ? 'Avec un compte, le classeur importé est sauvegardé en ligne et tu le retrouves sur tous tes appareils.'
+        : 'Avec un compte Google, ton classeur est sauvegardé en ligne et synchronisé entre ton téléphone et ton ordinateur. Sans compte, il reste seulement sur cet appareil.'}</p>
+      <button class="btn google wide" data-act="google">${G_LOGO}Continuer avec Google</button>
+      <button class="btn ghost wide" data-act="skip">${reason === 'import' ? 'Importer sans compte' : 'Plus tard'}</button>
+      <p class="hint small-print">Seul ton classeur est enregistré. Personne d’autre que toi ne peut le lire.</p>
+    </div>`;
+  const sheet = $('#sheet');
+  sheet.onclick = async (e) => {
+    if (e.target === sheet) return sheet.close();
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'skip') { sheet.close(); if (reason === 'import') $('#import').click(); }
+    if (act === 'google') {
+      sheet.close();
+      await doSignIn();
+      if (reason === 'import' && sync.user) toast('Connecté. Touche Importer pour choisir ton fichier.');
+    }
+  };
+  if (!sheet.open) sheet.showModal();
+}
+
+function renderAccount({ state, user, at, message } = {}) {
+  const box = $('#account-body');
+  if (!user) {
+    box.innerHTML = `
+      <p class="hint">${state === 'offline' ? 'Pas de réseau pour l’instant.' : 'Sans compte, le classeur vit uniquement sur cet appareil.'}</p>
+      <button class="btn google wide" id="signin">${G_LOGO}Continuer avec Google</button>`;
+    $('#signin').onclick = doSignIn;
+    return;
+  }
+  const label = {
+    syncing: 'Synchronisation…',
+    ok: `Sauvegardé${at ? ` à ${new Date(at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` : ''}`,
+    offline: 'Hors ligne : la synchro reprendra au retour du réseau',
+    error: `Synchro en échec${message ? ` (${message})` : ''}`,
+  }[state] ?? '';
+  box.innerHTML = `
+    <div class="who">
+      ${user.photoURL ? `<img src="${esc(user.photoURL)}" alt="" referrerpolicy="no-referrer">` : '<span class="avatar"></span>'}
+      <div><strong>${esc(user.displayName || 'Mon compte')}</strong><div class="hint">${esc(user.email ?? '')}</div></div>
+    </div>
+    <p class="sync-state ${state}">${esc(label)}</p>
+    <button class="btn ghost wide" id="signout">Se déconnecter</button>`;
+  $('#signout').onclick = async () => {
+    if (!confirm('Se déconnecter ? Le classeur reste sur cet appareil, il ne sera plus synchronisé.')) return;
+    await sync.signOut();
+    toast('Déconnecté');
+  };
+}
+
+sync = createSync({
+  getCollection: () => collection,
+  getHistory: () => history,
+  applyRemote: async (col, hist, info) => {
+    collection = col;
+    await save('collection', collection);
+    if (hist) { history = hist; await save('history', history); }
+    renderAll();
+    if (info?.first) toast(info.added > 0 ? `${info.added} carte${info.added > 1 ? 's' : ''} récupérée${info.added > 1 ? 's' : ''} depuis ton compte` : 'Classeur sauvegardé sur ton compte');
+  },
+  onState: renderAccount,
+});
+renderAccount();
+sync.start();
+window.addEventListener('online', () => sync.schedule());
 
 bindScrub();
 renderSources();
@@ -846,3 +939,5 @@ renderAll();
 // Mise à jour automatique des cotes à l'ouverture, au plus une fois toutes les 12 h
 const last = (await load('lastRefresh')) ?? 0;
 if (collection.length && Date.now() - last > 12 * 3600e3) refreshPrices({ silent: true });
+// Première ouverture : proposer le compte (une seule fois)
+if (!localStorage.getItem('classeur-welcome') && !localStorage.getItem('classeur-sync')) setTimeout(() => openAccountSheet('welcome'), 800);

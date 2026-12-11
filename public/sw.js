@@ -1,6 +1,6 @@
 // Cache de l'appli pour un usage hors-ligne. Incrémente VERSION à chaque modif du front.
-const VERSION = 'v6';
-const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'scan.js', 'manifest.webmanifest', 'icons/icon.svg'];
+const VERSION = 'v7';
+const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'scan.js', 'sync.js', 'manifest.webmanifest', 'icons/icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)));
