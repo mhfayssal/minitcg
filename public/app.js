@@ -740,7 +740,10 @@ async function onScan(file) {
     rows.sort((x, y) => (y.key === sel) - (x.key === sel));
     const read = [...res.pokemon.map((p) => p.raw), ...res.codes].join(', ');
     buzz(rows.length ? 20 : [10, 60, 10]);
-    if (!read) status.textContent = 'Numéro illisible. Reprends la photo plus près du bas de la carte, sans reflet, ou tape le nom.';
+    if (!read) {
+      status.innerHTML = `Numéro illisible. Reprends la photo plus près, carte à plat et sans reflet sur le bas, ou tape le nom.
+        <details><summary>Texte lu</summary><small>${esc(res.text.replace(/\s+/g, ' ').trim().slice(0, 300)) || 'rien'}</small></details>`;
+    }
     else if (!rows.length) { status.textContent = `Numéro ${read} lu, mais aucune carte ne correspond dans les sources. Tu peux la saisir à la main.`; $('#q').value = res.codes[0] ?? ''; }
     else status.textContent = `Numéro ${read} lu. Touche la bonne carte.`;
     renderResults(rows.slice(0, 60), true);
