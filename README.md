@@ -11,6 +11,10 @@ PWA perso pour suivre une collection Pokémon (FR / JP / CN), Gundam et Dragon B
 - **Wishlist** : prix actuel, objectif de prix, signal quand la cote passe sous ton objectif, « Je l'ai eue » pour la ranger.
 - Les cotes se mettent à jour toutes seules à l'ouverture (au plus toutes les 12 h).
 
+## Compte (facultatif)
+
+Connexion Google via Firebase (projet `minitcg-bb0b0`, offre gratuite Spark). Sans compte, le classeur reste sur l'appareil. Avec un compte, chaque carte est un document `users/{uid}/cards/{id}` dans Firestore, synchronisé en temps réel entre appareils (la modification la plus récente gagne). Les règles de sécurité sont dans `firestore.rules` : à coller dans la console Firebase, Firestore → Règles.
+
 ## Architecture
 
 - **Front** : HTML/JS vanilla dans `public/`, installable sur l'écran d'accueil, fonctionne hors-ligne.

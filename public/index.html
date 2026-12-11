@@ -110,6 +110,10 @@
     <section id="view-settings" class="view" aria-labelledby="set-title">
       <header class="page-head"><h1 id="set-title">Réglages</h1></header>
       <div class="panel">
+        <h2>Compte</h2>
+        <div id="account-body"></div>
+      </div>
+      <div class="panel">
         <h2>Cotes</h2>
         <p id="data-info" class="hint"></p>
         <button id="refresh" class="btn wide">Mettre à jour les cotes</button>
@@ -117,10 +121,10 @@
       </div>
       <div class="panel">
         <h2>Sauvegarde</h2>
-        <p class="hint">Le classeur vit sur ce téléphone. Exporte-le de temps en temps vers Fichiers ou ton drive.</p>
+        <p class="hint">Un fichier de secours, en plus du compte. Pratique pour garder une copie ou passer à un appareil sans compte.</p>
         <div class="tools">
           <button id="export" class="btn ghost">Exporter</button>
-          <label class="btn ghost">Importer<input id="import" type="file" accept="application/json" hidden></label>
+          <label class="btn ghost" id="import-btn">Importer<input id="import" type="file" accept="application/json" hidden></label>
         </div>
       </div>
       <div class="panel">

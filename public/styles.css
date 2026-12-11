@@ -208,6 +208,23 @@ input, select, textarea {
   transition: .25s; pointer-events: none; z-index: 20; white-space: nowrap; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
+/* ---------- Compte ---------- */
+.btn.google { background: #fff; color: #1f1f1f; gap: 10px; }
+.who { display: flex; gap: 12px; align-items: center; }
+.who img, .who .avatar { width: 44px; height: 44px; border-radius: 50%; background: var(--sleeve-2); flex: none; }
+.who strong { display: block; }
+.sync-state { font-size: 14px; margin: 12px 0 0; color: var(--muted); }
+.sync-state.ok { color: var(--up); }
+.sync-state.error { color: var(--down); }
+.account-sheet { text-align: center; }
+.account-sheet h2 { font-size: 22px; font-weight: 800; margin: 8px 0 6px; }
+.account-sheet .btn { margin-top: 10px; }
+.small-print { font-size: 12px; margin-top: 14px; }
+.vault { width: 120px; height: 90px; margin: 10px auto 4px; position: relative; }
+.vault::before, .vault::after { content: ""; position: absolute; width: 58px; aspect-ratio: 63/88; border-radius: 6px; top: 4px; }
+.vault::before { left: 16px; background: var(--sleeve-2); transform: rotate(-10deg); }
+.vault::after { left: 46px; background: var(--foil); transform: rotate(8deg); box-shadow: 0 10px 24px -8px rgba(185,162,255,.5); }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
