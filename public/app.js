@@ -1,5 +1,5 @@
 // Classeur — suivi de collection TCG, sans backend. Tout est stocké dans IndexedDB sur l'appareil.
-import { scanCard, thumbnail } from './scan.js';
+import { scanCard, thumbnail, rankByImage, LiveScanner } from './scan.js';
 import { createSync } from './sync.js';
 
 // ---------- Stockage ----------
@@ -97,12 +97,13 @@ function tcgdexPrice(card, variant) {
   return null;
 }
 
+const idxLoaded = {};
 async function loadIndex(key) {
   if (!indexCache[key]) {
     indexCache[key] = fetch(`data/${key}.json`).then((r) => {
       if (!r.ok) throw new Error("Les cotes ne sont pas encore disponibles : lance le workflow GitHub « Prix + déploiement ».");
       return r.json();
-    }).catch((e) => { delete indexCache[key]; throw e; });
+    }).then((d) => { idxLoaded[key] = d; return d; }).catch((e) => { delete indexCache[key]; throw e; });
   }
   return indexCache[key];
 }
@@ -578,7 +579,7 @@ function renderSources() {
 
 function rowFromIndex(key, r) {
   const img = r[7] ? `${r[7]}/low.webp` : SOURCES[key].kind === 'tcgdex' ? '' : tcgImg(r[0]);
-  return { key, refId: r[0], name: r[1], set: r[2], number: r[3], rarity: r[4], prices: r[5], img };
+  return { key, refId: r[0], name: r[1], set: r[2], number: r[3], rarity: r[4], prices: r[5], img, abbr: r[8] ?? '' };
 }
 
 function matcher(q) {
@@ -647,9 +648,9 @@ function renderResults(rows, withSource = false) {
   results.innerHTML = rows.map((r, i) => {
     const p = r.prices && Object.values(r.prices)[0];
     const have = collection.some((c) => c.source === r.key && c.refId === r.refId && c.list !== 'wish');
-    return `<li data-i="${i}">
+    return `<li data-i="${i}" class="${r.best ? 'best' : ''}">
       ${r.img ? `<img class="thumb" loading="lazy" src="${esc(r.img)}" alt="">` : '<div class="thumb"></div>'}
-      <div class="meta"><div class="name">${esc(r.name)}</div>
+      <div class="meta">${r.best ? '<span class="best-tag">La plus ressemblante</span>' : ''}<div class="name">${esc(r.name)}</div>
       <div class="sub">${withSource ? `${esc(SOURCES[r.key].label)} · ` : ''}${esc(r.set)} · ${esc(r.number)}${r.rarity ? ` · ${esc(r.rarity)}` : ''}</div></div>
       <div class="amt">${p ? eur(p * meta.usdToEur) : ''}${have ? '<small class="hint">déjà au classeur</small>' : ''}</div>
     </li>`;
@@ -713,46 +714,162 @@ const sameNumber = (n, total) => (numStr) => {
   return m && Number(m[1]) === n && Number(m[2]) === total;
 };
 
-async function onScan(file) {
+// Cartes dont le nom apparaît dans le texte lu (repli quand le numéro est illisible).
+function findByName(text) {
+  const t = ` ${norm(text).replace(/[^a-z0-9]+/g, ' ')} `;
+  const hits = [];
+  for (const key of Object.keys(SOURCES)) {
+    const idx = idxLoaded[key];
+    if (!idx) continue;
+    for (const r of idx.cards) {
+      const n = norm(String(r[1]).replace(/\s*[-–(\[].*$/, '')).replace(/[^a-z0-9]+/g, ' ').trim();
+      if (n.length >= 4 && t.includes(` ${n} `)) hits.push({ len: n.length, row: rowFromIndex(key, r) });
+    }
+  }
+  hits.sort((a, b) => b.len - a.len);
+  const best = hits[0]?.len ?? 0;
+  return hits.filter((h) => h.len === best).slice(0, 40).map((h) => h.row);
+}
+
+async function candidatesFor(res) {
+  const rows = [];
+  for (const { n, total } of res.pokemon) {
+    for (const k of ['pokemon-fr', 'pokemon-en']) {
+      rows.push(...await findInIndex(k, sameNumber(n, total)).catch(() => findPokemonDex(k, n, total).catch(() => [])));
+    }
+    rows.push(...await findInIndex('pokemon-jp', sameNumber(n, total)).catch(() => []));
+  }
+  for (const code of res.codes) {
+    for (const key of ['gundam', 'dbs-fw', 'dbs-masters']) rows.push(...await findInIndex(key, (numStr) => numStr === code || numStr.startsWith(code)).catch(() => []));
+  }
+  return rows;
+}
+
+// Langue de la carte d'après les petits mots imprimés en bas (faiblesse, résistance, retraite…).
+// Une carte japonaise n'en a aucun : si l'appli a reconnu une carte Pokémon sans ces mots, elle est sans doute JP.
+function detectLang(text) {
+  const t = norm(text);
+  if (/faiblesse|resistance\b.*retraite|retraite|talent/.test(t)) return 'pokemon-fr';
+  if (/weakness|retreat|ability/.test(t)) return 'pokemon-en';
+  if (/pokemon|nintendo|creatures/.test(t)) return 'pokemon-jp';
+  return null;
+}
+
+// Classe les candidates : code de set lu sur la carte, langue, ressemblance de l'illustration, source choisie.
+async function rankCandidates(rows, res) {
+  const codes = new Set(res.setCodes ?? []);
+  const lang = detectLang(res.text);
+  rows.forEach((r) => {
+    r.setHit = !!r.abbr && codes.has(r.abbr.toUpperCase());
+    r.langHit = !!lang && r.key === lang;
+  });
+  if (rows.length > 1 && res.live && res.photo) {
+    $('#search-status').textContent = 'Comparaison avec les images des cartes…';
+    const pool = rows.some((r) => r.setHit) ? rows.filter((r) => r.setHit) : rows;
+    await rankByImage(res.photo, res.rect, pool, 12);
+  }
+  const sel = prefs.source;
+  const better = (a, b) => (b.setHit - a.setHit) || (b.langHit - a.langHit) || ((a.dist ?? 999) - (b.dist ?? 999)) || ((b.key === sel) - (a.key === sel));
+  rows.sort(better);
+  const [first, second] = rows;
+  if (first && (!second
+      || (first.setHit && !second.setHit)
+      || (first.langHit && !second.langHit && (first.dist == null || second.dist == null || second.dist - first.dist > -8))
+      || (first.setHit === second.setHit && first.langHit === second.langHit && first.dist != null && (second.dist == null || second.dist - first.dist > 12)))) first.best = true;
+  return rows;
+}
+
+async function handleScanResult(res) {
   const status = $('#search-status');
   const preview = $('#scan-preview');
+  lastScanThumb = res.thumb;
+  preview.src = res.thumb;
+  preview.classList.remove('hidden');
+  let rows = await candidatesFor(res);
+  const read = [...res.pokemon.map((p) => p.raw), ...res.codes].join(', ');
+  let byName = false;
+  if (!rows.length) {
+    await Promise.all(Object.keys(SOURCES).map((k) => loadIndex(k).catch(() => null)));
+    rows = findByName(res.text);
+    byName = rows.length > 0;
+  }
+  rows = await rankCandidates(rows, res);
+  buzz(rows.length ? 20 : [10, 60, 10]);
+  if (rows.length === 1 && !byName) { status.textContent = `Numéro ${read} lu.`; renderResults(rows, true); return addFromResult(rows[0]); }
+  if (byName) status.textContent = `Numéro illisible, mais le nom « ${rows[0].name} » a été reconnu. Touche la bonne carte.`;
+  else if (!read) {
+    status.innerHTML = `Numéro illisible. Rapproche la carte, à plat et sans reflet sur le bas, ou tape le nom.
+      <details><summary>Texte lu</summary><small>${esc(res.text.replace(/\s+/g, ' ').trim().slice(0, 300)) || 'rien'}</small></details>`;
+  } else if (!rows.length) { status.textContent = `Numéro ${read} lu, mais aucune carte ne correspond dans les catalogues. Tu peux la saisir à la main.`; $('#q').value = res.codes[0] ?? ''; }
+  else status.textContent = `Numéro ${read} lu${rows[0].best ? '' : ', plusieurs cartes possibles'}. Touche la bonne carte.`;
+  renderResults(rows.slice(0, 60), true);
+}
+
+async function onScan(file) {
   $('#results').innerHTML = '';
-  preview.classList.add('hidden');
+  $('#scan-preview').classList.add('hidden');
+  const status = $('#search-status');
   status.textContent = 'Lecture de la photo…';
   try {
     const res = await scanCard(file, (m) => {
       const p = typeof m.progress === 'number' ? ` ${Math.round(m.progress * 100)} %` : '';
       status.textContent = m.status === 'recognizing text' ? `Lecture du numéro…${p}` : `Préparation de la lecture…${p}`;
     });
-    lastScanThumb = res.thumb;
-    preview.src = res.thumb;
-    preview.classList.remove('hidden');
-
-    const sel = prefs.source;
-    let rows = [];
-    for (const { n, total } of res.pokemon) {
-      // on cherche en FR, EN et JP ; la langue sélectionnée passe en premier
-      for (const k of ['pokemon-fr', 'pokemon-en']) {
-        rows.push(...await findInIndex(k, sameNumber(n, total)).catch(() => findPokemonDex(k, n, total).catch(() => [])));
-      }
-      rows.push(...await findInIndex('pokemon-jp', sameNumber(n, total)).catch(() => []));
-    }
-    for (const code of res.codes) {
-      for (const key of ['gundam', 'dbs-fw', 'dbs-masters']) rows.push(...await findInIndex(key, (numStr) => numStr === code || numStr.startsWith(code)).catch(() => []));
-    }
-    rows.sort((x, y) => (y.key === sel) - (x.key === sel));
-    const read = [...res.pokemon.map((p) => p.raw), ...res.codes].join(', ');
-    buzz(rows.length ? 20 : [10, 60, 10]);
-    if (!read) {
-      status.innerHTML = `Numéro illisible. Reprends la photo plus près, carte à plat et sans reflet sur le bas, ou tape le nom.
-        <details><summary>Texte lu</summary><small>${esc(res.text.replace(/\s+/g, ' ').trim().slice(0, 300)) || 'rien'}</small></details>`;
-    }
-    else if (!rows.length) { status.textContent = `Numéro ${read} lu, mais aucune carte ne correspond dans les sources. Tu peux la saisir à la main.`; $('#q').value = res.codes[0] ?? ''; }
-    else status.textContent = `Numéro ${read} lu. Touche la bonne carte.`;
-    renderResults(rows.slice(0, 60), true);
+    await handleScanResult(res);
   } catch (e) {
     status.textContent = e.message;
   }
+}
+
+// ---------- Scanner caméra en direct ----------
+let live = null;
+function frameRectInVideo() {
+  const video = $('#scan-video');
+  const frame = $('#scan-frame').getBoundingClientRect();
+  const box = video.getBoundingClientRect();
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return null;
+  const scale = Math.max(box.width / vw, box.height / vh); // object-fit: cover
+  const ox = (box.width - vw * scale) / 2, oy = (box.height - vh * scale) / 2;
+  const x = (frame.left - box.left - ox) / scale, y = (frame.top - box.top - oy) / scale;
+  const w = frame.width / scale, h = frame.height / scale;
+  return { x: Math.max(0, x), y: Math.max(0, y), w: Math.min(w, vw - Math.max(0, x)), h: Math.min(h, vh - Math.max(0, y)) };
+}
+
+async function openScanner() {
+  if (!navigator.mediaDevices?.getUserMedia) return $('#scan-input').click();
+  const dlg = $('#scanner');
+  const hint = $('#scan-hint');
+  dlg.classList.remove('done');
+  dlg.showModal();
+  // catalogues préchargés pendant que la caméra démarre (recherche instantanée ensuite)
+  Object.keys(SOURCES).forEach((k) => loadIndex(k).catch(() => {}));
+  live = new LiveScanner($('#scan-video'), {
+    getFrameRect: frameRectInVideo,
+    onStatus: (t) => { hint.textContent = t; },
+    onResult: async (res) => {
+      dlg.classList.add('done');
+      await new Promise((r) => setTimeout(r, 350));
+      dlg.close();
+      showView('add', { focus: false });
+      $('#results').innerHTML = '';
+      await handleScanResult(res);
+    },
+  });
+  live.onNameText = (text) => findByName(text).length > 0;
+  try {
+    await live.start();
+    $('#scan-torch').classList.toggle('hidden', !live.canTorch);
+  } catch (e) {
+    dlg.close();
+    toast(e.name === 'NotAllowedError' ? 'Caméra refusée : choisis une photo à la place' : 'Caméra indisponible : choisis une photo');
+    $('#scan-input').click();
+  }
+}
+function closeScanner() {
+  live?.stop();
+  live = null;
+  if ($('#scanner').open) $('#scanner').close();
 }
 
 // ---------- Export / import ----------
@@ -781,11 +898,11 @@ async function importJson(file) {
 }
 
 // ---------- Navigation et événements ----------
-function showView(v) {
+function showView(v, { focus = true } = {}) {
   document.querySelectorAll('.view').forEach((el) => el.classList.toggle('active', el.id === `view-${v}`));
   document.querySelectorAll('.dock button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
   window.scrollTo({ top: 0 });
-  if (v === 'add') setTimeout(() => $('#q').focus({ preventScroll: true }), 0);
+  if (v === 'add' && focus) setTimeout(() => $('#q').focus({ preventScroll: true }), 0);
 }
 document.querySelectorAll('.dock button').forEach((b) => (b.onclick = () => { buzz(6); showView(b.dataset.view); }));
 
@@ -829,6 +946,19 @@ $('#manual-btn').onclick = () => openForm({
   card: { uid: uid(), source: 'manual', name: '', set: '', number: '', img: lastScanThumb, game: 'Pokémon', lang: 'CN', qty: 1, condition: 'NM', addedAt: Date.now() },
   isNew: true,
 });
+$('#scan-open').onclick = () => { buzz(8); openScanner(); };
+$('#scan-close').onclick = closeScanner;
+$('#scanner').addEventListener('close', () => { live?.stop(); live = null; });
+let torchOn = false;
+$('#scan-torch').onclick = async () => { torchOn = !torchOn; if (await live?.torch(torchOn)) $('#scan-torch').classList.toggle('on', torchOn); };
+$('#scan-file').onchange = (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  closeScanner();
+  showView('add', { focus: false });
+  onScan(f);
+};
 $('#scan-input').onchange = (e) => {
   const f = e.target.files[0];
   e.target.value = '';
