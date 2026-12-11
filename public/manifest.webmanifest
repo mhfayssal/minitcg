@@ -1,13 +1,18 @@
 {
-  "name": "Ma collection TCG",
-  "short_name": "Collection",
+  "name": "Classeur — ma collection TCG",
+  "short_name": "Classeur",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#14161c",
-  "theme_color": "#14161c",
+  "background_color": "#17152a",
+  "theme_color": "#17152a",
   "lang": "fr",
   "icons": [
-    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+    {
+      "src": "icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
   ]
 }

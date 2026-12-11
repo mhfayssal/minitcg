@@ -1,6 +1,15 @@
-# Ma collection TCG
+# Classeur — ma collection TCG
 
 PWA perso pour suivre une collection Pokémon (FR / JP / CN), Gundam et Dragon Ball avec leur cote. Coût d'infra : 0 €.
+
+## Ce que fait l'appli
+
+- **Accueil** : tes trois cartes les plus chères en éventail, la valeur du classeur, la courbe sur 7 j / 30 j / 1 an (glisse le doigt pour lire une date), ce que tu as payé et ta plus-value, la répartition par jeu et les cartes qui ont le plus bougé.
+- **Classeur** : pages de 9 pochettes comme un vrai classeur, ou vue liste. Filtre par jeu, tri par valeur, plus-value, set, date d'ajout. Les cartes cotées à 20 € ou plus ont un reflet holo.
+- **Fiche carte** : grande carte inclinable au doigt avec reflet holo, cote, prix payé, plus-value, courbe de la carte, +1 exemplaire en un geste, lien vers Cardmarket ou TCGplayer.
+- **Ajout** : bouton + central, scan photo du numéro ou recherche, puis « Ranger dans le classeur » ou « Mettre en wishlist ».
+- **Wishlist** : prix actuel, objectif de prix, signal quand la cote passe sous ton objectif, « Je l'ai eue » pour la ranger.
+- Les cotes se mettent à jour toutes seules à l'ouverture (au plus toutes les 12 h).
 
 ## Architecture
 
