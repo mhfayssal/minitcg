@@ -40,6 +40,12 @@ button, .button {
 }
 button:disabled { opacity: .5; }
 .ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+.scan-btn { display: block; text-align: center; padding: 16px; font-size: 17px; margin-top: 4px; }
+.center { text-align: center; margin: 6px 0 10px; }
+.scan-row { display: flex; gap: 10px; align-items: center; margin: 6px 0; }
+#scan-preview { width: 56px; border-radius: 6px; flex: none; }
+#scan-manual, #manual-btn { width: 100%; margin-top: 4px; }
+.photo-btn { display: block; text-align: center; margin: 8px 0; }
 .danger { background: var(--down); color: #fff; margin-right: auto; }
 
 .chips { display: flex; gap: 6px; overflow-x: auto; padding: 4px 0; }
