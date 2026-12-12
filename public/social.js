@@ -36,7 +36,9 @@ async function setProfileTeams(uid, ids) {
   await F.setDoc(F.doc(db, 'profiles', uid), { teams: ids.slice(0, MAX_TEAMS) }, { merge: true });
 }
 
-const info = (user) => ({ name: user.displayName || 'Collectionneur', photo: user.photoURL || '' });
+let identity = (user) => ({ name: user.displayName || 'Collectionneur', photo: user.photoURL || '' });
+export const setIdentity = (fn) => { identity = () => JSON.parse(JSON.stringify(fn())); };
+const info = (user) => identity(user);
 
 export async function myTeams(user) {
   const { db, F } = await loadFirebase();

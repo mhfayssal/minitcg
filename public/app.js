@@ -968,7 +968,115 @@ async function importJson(file) {
 // ---------- Partage et teams ----------
 const cardKey = (c) => (c.refId != null && c.source && c.source !== 'manual' ? `${c.source}:${c.refId}` : `${norm(c.name)}|${norm(c.number)}`);
 const initials = (n) => esc(String(n || '?').trim().slice(0, 1).toUpperCase());
-const avatar = (photo, name) => (photo ? `<img class="avatar-img" src="${esc(photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-img" style="background:var(--foil)">${initials(name)}</span>`);
+// ---------- Surnom et icône ----------
+// Icônes maison (aucun personnage sous licence), sur une pastille de couleur.
+const AVATAR_ICONS = {
+  etoile: 'M12 2.5l2.9 6 6.6.8-4.9 4.5 1.3 6.5L12 17l-5.9 3.3 1.3-6.5-4.9-4.5 6.6-.8z',
+  eclair: 'M13.5 2 4.5 13.5H11L9.5 22l10-12.5H13z',
+  flamme: 'M12 2c1 3.5 5.5 5.5 5.5 11a5.5 5.5 0 0 1-11 0c0-2.6 1.3-4.2 2.6-5.3.1 1.6.8 2.8 2 3.3C10.6 8.6 11 5 12 2z',
+  goutte: 'M12 2.5S5.5 10 5.5 14.5a6.5 6.5 0 0 0 13 0C18.5 10 12 2.5 12 2.5z',
+  feuille: 'M20 3.5C9 3.5 4 9 4 15c0 1.8.5 3.4 1.3 4.7C7 13 11 10 15 8.5 11.5 11 8.5 15 7.3 20.8 8.6 21.6 10.2 22 12 22c6 0 8.5-6 8-18.5z',
+  lune: 'M14.5 2.5a9.5 9.5 0 1 0 7 15.8A8 8 0 0 1 14.5 2.5z',
+  couronne: 'M3 7.5l4.5 4 4.5-7 4.5 7 4.5-4-2 11.5H5z',
+  diamant: 'M6.5 3h11L22 9l-10 12.5L2 9z',
+  bouclier: 'M12 2 4 5v6.5c0 5 3.4 9.3 8 10.5 4.6-1.2 8-5.5 8-10.5V5z',
+  coeur: 'M12 21s-8.5-5.3-8.5-11.2A4.8 4.8 0 0 1 12 6.6a4.8 4.8 0 0 1 8.5 3.2C20.5 15.7 12 21 12 21z',
+  epee: 'M20.5 2.5 21.5 3.5 10 15l1.5 1.5-1.5 1.5-1.5-1.5L6 19l1 2-2 1-3-3 1-2 2 1 2.5-2.5L6 14l1.5-1.5L9 14z',
+  carte: 'M7 2.5h10a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2zm5 5.5a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
+};
+const AVATAR_COLORS = ['#ffd866', '#ff9f5a', '#ff8fa3', '#b9a2ff', '#8fb8ff', '#8ee8dc', '#7bdcaa', '#efeaf8'];
+
+function avatarOf(p = {}, size = '') {
+  const a = p.avatar;
+  if (a?.type === 'icon' && AVATAR_ICONS[a.icon]) {
+    return `<span class="avatar-img ${size}" style="background:${esc(a.color || AVATAR_COLORS[0])}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${AVATAR_ICONS[a.icon]}"/></svg></span>`;
+  }
+  if (a?.type === 'card' && a.img) return `<span class="avatar-img card ${size}" style="background-image:url('${esc(a.img)}')"></span>`;
+  if (p.photo) return `<img class="avatar-img ${size}" src="${esc(p.photo)}" alt="" referrerpolicy="no-referrer">`;
+  return `<span class="avatar-img ${size}" style="background:var(--foil)">${initials(p.name)}</span>`;
+}
+const avatar = (photo, name) => avatarOf({ photo, name });
+
+// mon identité affichée aux autres : surnom et icône choisis, sinon nom et photo Google
+function myIdentity() {
+  const u = sync?.user;
+  return {
+    name: prefs.nickname || u?.displayName || 'Moi',
+    photo: u?.photoURL || '',
+    avatar: prefs.avatar ?? null,
+  };
+}
+
+function renderMe() {
+  const me = myIdentity();
+  $('#me-body').innerHTML = `
+    <div class="who">${avatarOf(me)}
+      <div><strong>${esc(me.name)}</strong><div class="hint">${prefs.nickname || prefs.avatar ? 'Visible dans tes teams et sur ton lien public' : 'Choisis un surnom et une icône'}</div></div></div>
+    <button class="btn ghost wide" id="me-edit">Modifier mon profil</button>`;
+  $('#me-edit').onclick = openProfileEditor;
+}
+
+function openProfileEditor() {
+  const u = sync?.user;
+  const draft = { nickname: prefs.nickname ?? '', avatar: prefs.avatar ?? { type: 'icon', icon: 'etoile', color: AVATAR_COLORS[3] } };
+  if (!prefs.avatar && u?.photoURL) draft.avatar = { type: 'google' };
+  let tab = draft.avatar.type === 'card' ? 'card' : draft.avatar.type === 'google' ? 'google' : 'icon';
+  const cards = [...owned()].filter((c) => c.img).sort((a, b) => unitEur(b) - unitEur(a)).slice(0, 12);
+  const draw = () => {
+    const shown = { name: draft.nickname || u?.displayName || 'Moi', photo: u?.photoURL || '', avatar: draft.avatar.type === 'google' ? null : draft.avatar };
+    const iconSel = draft.avatar.type === 'icon' ? draft.avatar : { icon: 'etoile', color: AVATAR_COLORS[3] };
+    $('#sheet-body').innerHTML = `
+      <div class="sheet-inner">
+        <div class="grabber"></div>
+        <div class="me-preview">${avatarOf(shown, 'xl')}<strong>${esc(shown.name)}</strong></div>
+        <label class="field">Surnom<input id="me-nick" maxlength="20" value="${esc(draft.nickname)}" placeholder="${esc(u?.displayName?.split(' ')[0] || 'Ton surnom')}"></label>
+        <div class="seg" id="me-tabs" style="margin-top:14px">
+          <button data-t="icon" class="${tab === 'icon' ? 'on' : ''}">Icône</button>
+          <button data-t="card" class="${tab === 'card' ? 'on' : ''}">Une de mes cartes</button>
+          ${u?.photoURL ? `<button data-t="google" class="${tab === 'google' ? 'on' : ''}">Photo Google</button>` : ''}
+        </div>
+        ${tab === 'icon' ? `
+          <div class="icon-grid">${Object.entries(AVATAR_ICONS).map(([k, d]) => `<button data-icon="${k}" class="${iconSel.icon === k ? 'on' : ''}" aria-label="${k}"><svg viewBox="0 0 24 24"><path d="${d}"/></svg></button>`).join('')}</div>
+          <div class="swatches">${AVATAR_COLORS.map((c) => `<button data-color="${c}" class="${iconSel.color === c ? 'on' : ''}" style="background:${c}" aria-label="Couleur ${c}"></button>`).join('')}</div>` : ''}
+        ${tab === 'card' ? (cards.length ? `<div class="card-pick">${cards.map((c) => `<button data-img="${esc(c.img)}" class="${draft.avatar.img === c.img ? 'on' : ''}" aria-label="${esc(c.name)}">${avatarOf({ avatar: { type: 'card', img: c.img } })}</button>`).join('')}</div>`
+          : '<p class="hint">Ajoute des cartes avec image à ton classeur pour en choisir une.</p>') : ''}
+        ${tab === 'google' ? '<p class="hint">Ta photo de compte Google sera affichée.</p>' : ''}
+        <div class="form-actions"><button class="btn ghost" data-act="cancel">Annuler</button><button class="btn foil" data-act="save">Enregistrer</button></div>
+      </div>`;
+    $('#me-nick').oninput = (e) => { draft.nickname = e.target.value; $('.me-preview strong').textContent = draft.nickname || u?.displayName || 'Moi'; };
+  };
+  draw();
+  const sheet = $('#sheet');
+  sheet.onclick = async (e) => {
+    if (e.target === sheet) return sheet.close();
+    const t = e.target.closest('[data-t]');
+    if (t) {
+      tab = t.dataset.t;
+      if (tab === 'google') draft.avatar = { type: 'google' };
+      if (tab === 'icon' && draft.avatar.type !== 'icon') draft.avatar = { type: 'icon', icon: 'etoile', color: AVATAR_COLORS[3] };
+      if (tab === 'card' && draft.avatar.type !== 'card' && cards[0]) draft.avatar = { type: 'card', img: cards[0].img };
+      return draw();
+    }
+    const ic = e.target.closest('[data-icon]');
+    if (ic) { draft.avatar = { type: 'icon', icon: ic.dataset.icon, color: draft.avatar.color || AVATAR_COLORS[3] }; buzz(6); return draw(); }
+    const co = e.target.closest('[data-color]');
+    if (co) { draft.avatar = { type: 'icon', icon: draft.avatar.icon || 'etoile', color: co.dataset.color }; buzz(6); return draw(); }
+    const im = e.target.closest('[data-img]');
+    if (im) { draft.avatar = { type: 'card', img: im.dataset.img }; buzz(6); return draw(); }
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'cancel') sheet.close();
+    if (act === 'save') {
+      prefs.nickname = draft.nickname.trim().slice(0, 20) || undefined;
+      prefs.avatar = draft.avatar.type === 'google' ? undefined : draft.avatar;
+      await savePrefs();
+      if (sync?.user) { delete teamState.members[sync.user.uid]; sync.schedule(); }
+      renderMe();
+      sheet.close();
+      toast('Profil enregistré');
+    }
+  };
+  if (!sheet.open) sheet.showModal();
+}
 
 function profileStats() {
   const mine = owned();
@@ -1039,7 +1147,7 @@ async function openShareSheet() {
       e.target.closest('button').textContent = 'Création…';
       const st = profileStats();
       const blob = await social.shareImage({
-        name: user?.displayName?.split(' ')[0] || 'moi', total: eur(st.total), count: st.count,
+        name: prefs.nickname || user?.displayName?.split(' ')[0] || 'moi', total: eur(st.total), count: st.count,
         games: Object.keys(st.games).join(', '),
         top: [...owned()].sort((a, b) => unitEur(b) - unitEur(a)).slice(0, 3).map((c) => ({ name: c.name, img: c.img, value: eur(unitEur(c)) })),
       });
@@ -1077,7 +1185,7 @@ function renderProfile() {
   const total = own.reduce((s2, c) => s2 + c.value * (c.qty || 1), 0);
   const isMe = sync.user?.uid === viewState.uid;
   $('#prof-body').innerHTML = `
-    <div class="prof-head">${avatar(prof.photo, prof.name)}
+    <div class="prof-head">${avatarOf(prof)}
       <div><h1>${esc(prof.name || 'Collectionneur')}</h1>
       <div class="prof-stats"><span><b>${eur(total)}</b></span><span><b>${own.reduce((s2, c) => s2 + (c.qty || 1), 0)}</b> cartes</span></div></div></div>
     <div class="seg" id="prof-tabs"><button data-t="owned" class="${tab !== 'wish' ? 'on' : ''}">Classeur</button><button data-t="wish" class="${tab === 'wish' ? 'on' : ''}">Wishlist</button></div>
@@ -1215,7 +1323,7 @@ function renderTeamTab(team) {
       .sort((a, b) => (b.st.total ?? 0) - (a.st.total ?? 0));
     box.innerHTML = `<ul class="rows">${rows.map((r, i) => `
       <li data-member="${r.id}" class="${r.id === me ? 'me' : ''}"><span class="rank">${i + 1}</span>
-        ${avatar(r.p?.photo ?? team.memberInfo?.[r.id]?.photo, name(r.id))}
+        ${avatarOf(r.p ?? { ...team.memberInfo?.[r.id], name: name(r.id) })}
         <div class="meta"><div class="name">${esc(name(r.id))}</div><div class="sub">${r.st.count ?? 0} cartes</div></div>
         <div class="amt">${eur(r.st.total ?? 0)}${r.st.delta30 ? `<small class="${r.st.delta30 >= 0 ? 'up' : 'down'}">${eur(r.st.delta30, true)} sur 30 j</small>` : ''}</div>
       </li>`).join('')}</ul>`;
@@ -1512,11 +1620,13 @@ sync = createSync({
     renderAll();
     if (info?.first) toast(info.added > 0 ? `${info.added} carte${info.added > 1 ? 's' : ''} récupérée${info.added > 1 ? 's' : ''} depuis ton compte` : 'Classeur sauvegardé sur ton compte');
   },
-  onState: (st) => { renderAccount(st); onAccountState(st); },
+  onState: (st) => { renderAccount(st); onAccountState(st); renderMe(); },
   project: (c) => publicCard(c, unitEur(c)),
-  getProfile: () => ({ stats: profileStats() }),
+  getProfile: () => { const me = myIdentity(); return { stats: profileStats(), name: me.name, avatar: me.avatar }; },
 });
 renderAccount();
+renderMe();
+social.setIdentity(() => { const me = myIdentity(); return { name: me.name, photo: me.photo, avatar: me.avatar }; });
 sync.start();
 window.addEventListener('online', () => sync.schedule());
 
