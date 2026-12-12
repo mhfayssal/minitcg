@@ -10,7 +10,7 @@
   <title>Classeur</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="icons/icon.svg">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,600;12..96,800&display=swap" rel="stylesheet">
@@ -32,6 +32,12 @@
         <div id="delta" class="worth-delta"></div>
       </div>
 
+      <div id="install-banner" class="install-banner hidden">
+        <img src="icons/icon-192.png" alt="" width="40" height="40">
+        <span><strong>Installe Classeur</strong><small>Sur ton écran d’accueil, comme une vraie appli</small></span>
+        <button class="btn" id="install-banner-btn">Installer</button>
+        <button class="icon-btn close" id="install-banner-close" aria-label="Masquer">✕</button>
+      </div>
       <div class="panel chart-panel">
         <div class="seg" id="periods" role="tablist" aria-label="Période">
           <button data-p="7">7 j</button><button data-p="30" class="on">30 j</button><button data-p="365">1 an</button><button data-p="0">Tout</button>
@@ -128,6 +134,10 @@
     <!-- RÉGLAGES -->
     <section id="view-settings" class="view" aria-labelledby="set-title">
       <header class="page-head"><h1 id="set-title">Réglages</h1><button class="icon-btn" data-go="home" aria-label="Retour">←</button></header>
+      <div class="panel" id="install-panel">
+        <h2>Installer l’appli</h2>
+        <div id="install-body"></div>
+      </div>
       <div class="panel">
         <h2>Ton profil</h2>
         <div id="me-body"></div>

@@ -1161,6 +1161,112 @@ async function openShareSheet() {
   if (!sheet.open) sheet.showModal();
 }
 
+// ---------- Installer l'appli ----------
+// Android (Chrome, Edge, Samsung) : la fenêtre d'installation du système. iPhone : un guide pas à pas,
+// car Safari ne permet pas d'installer depuis un bouton.
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; renderInstall(); });
+window.addEventListener('appinstalled', () => { installEvt = null; toast('Classeur est installé'); renderInstall(); });
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+function devicePlatform() {
+  const ua = navigator.userAgent;
+  const ios = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return {
+    ios,
+    android: /android/i.test(ua),
+    inApp: /FBAN|FBAV|Instagram|WhatsApp|Snapchat|musical_ly|TikTok|Line\/|GSA\/|LinkedInApp/i.test(ua),
+    iosOther: ios && /CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua),
+    samsung: /SamsungBrowser/i.test(ua),
+    firefox: /Firefox|FxiOS/i.test(ua),
+  };
+}
+
+function renderInstall() {
+  const installed = isStandalone();
+  const box = $('#install-body');
+  if (box) {
+    box.innerHTML = installed
+      ? '<p class="hint">Classeur est installé sur cet appareil.</p>'
+      : `<p class="hint">Ajoute Classeur à ton écran d’accueil : il s’ouvre en plein écran comme une vraie appli, et marche hors ligne.</p>
+         <button class="btn foil wide" id="install-btn">Installer l’appli</button>`;
+    $('#install-btn')?.addEventListener('click', installApp);
+  }
+  const dismissed = localStorage.getItem('classeur-install-hidden');
+  $('#install-banner').classList.toggle('hidden', installed || !!dismissed || location.hash.startsWith('#/c/'));
+}
+
+async function installApp() {
+  if (installEvt) {
+    installEvt.prompt();
+    const { outcome } = await installEvt.userChoice.catch(() => ({}));
+    installEvt = null;
+    if (outcome === 'accepted') localStorage.setItem('classeur-install-hidden', '1');
+    renderInstall();
+    return;
+  }
+  openInstallGuide();
+}
+
+const ICON_SHARE = '<svg viewBox="0 0 24 24"><path d="M12 15V3M7.5 7.5 12 3l4.5 4.5"/><path d="M5 11v8.5A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V11"/></svg>';
+const ICON_ADD = '<svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M12 8v8M8 12h8"/></svg>';
+const ICON_DOTS = '<svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="19" r="1.3"/></svg>';
+const ICON_MENU = '<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+const key = (svg) => `<span class="key">${svg}</span>`;
+
+function openInstallGuide() {
+  const p = devicePlatform();
+  let title = 'Installer Classeur';
+  let steps;
+  if (p.inApp) {
+    title = 'Ouvre d’abord le lien dans ton navigateur';
+    steps = [
+      `Tu es dans le navigateur d’une autre appli (Instagram, WhatsApp…), qui ne permet pas d’installer.`,
+      `Touche ${key(ICON_DOTS)} ou ${key(ICON_SHARE)} en haut ou en bas de l’écran.`,
+      `Choisis « Ouvrir dans ${p.ios ? 'Safari' : 'Chrome'} » (ou « Ouvrir dans le navigateur »), puis reviens dans Réglages → Installer l’appli.`,
+    ];
+  } else if (p.ios) {
+    steps = [
+      `Touche le bouton Partager ${key(ICON_SHARE)} ${p.iosOther ? 'à côté de la barre d’adresse' : 'en bas de l’écran (en haut sur iPad)'}.`,
+      `Fais défiler et touche « Sur l’écran d’accueil » ${key(ICON_ADD)}.`,
+      `Touche « Ajouter » en haut à droite. L’icône Classeur apparaît sur ton écran d’accueil.`,
+    ];
+    if (p.iosOther) steps.push('Si « Sur l’écran d’accueil » n’apparaît pas, ouvre le lien dans Safari et recommence.');
+  } else if (p.samsung) {
+    steps = [`Touche le menu ${key(ICON_MENU)} en bas à droite.`, '« Ajouter la page à » puis « Écran d’accueil ».', 'Confirme avec « Ajouter ».'];
+  } else if (p.android) {
+    steps = [
+      `Touche le menu ${key(ICON_DOTS)} en haut à droite de ${p.firefox ? 'Firefox' : 'Chrome'}.`,
+      `Choisis « Installer l’application » ou « Ajouter à l’écran d’accueil ».`,
+      'Confirme avec « Installer ». L’icône Classeur apparaît avec tes autres applis.',
+    ];
+  } else {
+    steps = [
+      'Dans Chrome ou Edge, clique sur l’icône d’installation à droite de la barre d’adresse.',
+      'Ou ouvre ce lien sur ton téléphone et touche Réglages → Installer l’appli.',
+    ];
+  }
+  $('#sheet-body').innerHTML = `
+    <div class="sheet-inner">
+      <div class="grabber"></div>
+      <h2 class="sheet-h">${esc(title)}</h2>
+      <ol class="steps">${steps.map((t) => `<li><span>${t}</span></li>`).join('')}</ol>
+      ${p.inApp ? '<button class="btn wide" data-act="copy" style="margin-top:14px">Copier le lien de l’appli</button>' : ''}
+      <button class="btn ghost wide" data-act="close" style="margin-top:10px">J’ai compris</button>
+    </div>`;
+  const sheet = $('#sheet');
+  sheet.onclick = (e) => {
+    if (e.target === sheet) return sheet.close();
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'close') sheet.close();
+    if (act === 'copy') {
+      const url = location.origin + location.pathname;
+      navigator.clipboard?.writeText(url).then(() => toast('Lien copié : colle-le dans ton navigateur'), () => prompt('Copie ce lien :', url));
+    }
+  };
+  if (!sheet.open) sheet.showModal();
+}
+
 // ---------- Classeur d'un autre (lien public ou membre de team) ----------
 const viewState = { uid: null, tab: 'owned', cards: [], prof: null, from: 'home' };
 async function openProfile(uid, from = 'home') {
@@ -1632,6 +1738,9 @@ sync.start();
 window.addEventListener('online', () => sync.schedule());
 
 bindScrub();
+renderInstall();
+$('#install-banner-btn').onclick = installApp;
+$('#install-banner-close').onclick = () => { localStorage.setItem('classeur-install-hidden', '1'); renderInstall(); };
 bindFan();
 renderSources();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
