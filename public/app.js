@@ -227,15 +227,8 @@ function renderHome() {
   const total = totalEur();
   $('#total').textContent = eur(total);
 
-  const top = [...mine].filter((c) => c.img || unitEur(c)).sort((a, b) => unitEur(b) - unitEur(a)).slice(0, 3);
-  const fan = $('#fan');
-  if (!top.length) {
-    fan.innerHTML = `<div class="fan-empty"><div class="sleeve-ghost">Tes trois plus belles cartes s'afficheront ici</div></div>`;
-  } else {
-    const order = top.length === 3 ? [top[1], top[0], top[2]] : top.length === 2 ? [top[1], top[0]] : [top[0]];
-    fan.innerHTML = order.map((c) => cardEl(c, { holo: true }).replace('class="tcg', `data-uid="${c.uid}" class="tcg`)).join('');
-    if (top.length === 1) fan.firstElementChild.style.cssText = 'transform:none;width:150px;margin-left:-75px';
-  }
+  const top = [...mine].filter((c) => c.img || unitEur(c)).sort((a, b) => unitEur(b) - unitEur(a)).slice(0, 5);
+  renderFan(top);
 
   const pts = periodPoints();
   const svg = $('#chart');
@@ -281,6 +274,79 @@ function renderHome() {
       <div class="meta"><div class="name">${esc(c.name)}</div><div class="sub">${esc(c.set)}</div></div>
       <div class="amt">${eur(lineEur(c))}${diff != null ? `<small class="${diff >= 0 ? 'up' : 'down'}">${pct(rel)}</small>` : ''}</div>
     </li>`).join('') : '<li class="empty">Scanne ta première carte pour remplir le classeur.</li>';
+}
+
+// ---------- Éventail animé de l'accueil ----------
+// Les 5 cartes les plus chères tournent toutes les 3,2 s ; glisser change de carte, toucher celle du centre ouvre sa fiche.
+const fanState = { cards: [], cur: 0, timer: null, holdUntil: 0 };
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function renderFan(top) {
+  const fan = $('#fan');
+  const prevUid = fanState.cards[fanState.cur]?.uid;
+  fanState.cards = top;
+  if (!top.length) {
+    fan.innerHTML = `<div class="fan-empty"><div class="sleeve-ghost">Tes plus belles cartes s'afficheront ici</div></div>`;
+    $('#fan-caption').textContent = '';
+    stopFan();
+    return;
+  }
+  const keep = top.findIndex((c) => c.uid === prevUid);
+  fanState.cur = keep >= 0 ? keep : 0;
+  fan.innerHTML = top.map((c) => cardEl(c, { holo: true }).replace('class="tcg', `data-uid="${c.uid}" class="tcg`)).join('');
+  layoutFan(false);
+  startFan();
+}
+
+function layoutFan(sweep = true) {
+  const { cards, cur } = fanState;
+  const n = cards.length;
+  [...$('#fan').children].forEach((el, i) => {
+    let o = ((i - cur) % n + n) % n;
+    if (o > n / 2) o -= n;
+    el.classList.toggle('front', o === 0);
+    el.classList.toggle('sweep', o === 0 && sweep && !reducedMotion());
+    if (o === 0) { el.style.transform = 'translateY(-14px) scale(1.14)'; el.style.zIndex = 5; el.style.opacity = 1; }
+    else if (Math.abs(o) === 1) { el.style.transform = `rotate(${o * 14}deg) translateX(${o * 62}px)`; el.style.zIndex = 3; el.style.opacity = 1; }
+    else { el.style.transform = `rotate(${o * 20}deg) translateX(${o * 74}px) scale(.85)`; el.style.zIndex = 1; el.style.opacity = 0; }
+  });
+  const c = cards[cur];
+  $('#fan-caption').textContent = c ? `${c.name}${unitEur(c) ? ` · ${eur(unitEur(c))}` : ''}` : '';
+}
+
+function stepFan(step) {
+  const n = fanState.cards.length;
+  if (n < 2) return;
+  fanState.cur = ((fanState.cur + step) % n + n) % n;
+  layoutFan();
+}
+
+function startFan() {
+  stopFan();
+  if (fanState.cards.length < 2 || reducedMotion()) return;
+  fanState.timer = setInterval(() => {
+    const visible = !document.hidden && $('#view-home').classList.contains('active') && !$('#sheet').open;
+    if (visible && Date.now() > fanState.holdUntil) stepFan(1);
+  }, 3200);
+}
+function stopFan() { clearInterval(fanState.timer); fanState.timer = null; }
+
+function bindFan() {
+  const fan = $('#fan');
+  let x0 = null, y0 = 0;
+  fan.addEventListener('pointerdown', (e) => { x0 = e.clientX; y0 = e.clientY; });
+  fan.addEventListener('pointerup', (e) => {
+    if (x0 == null) return;
+    const dx = e.clientX - x0, dy = e.clientY - y0;
+    x0 = null;
+    fanState.holdUntil = Date.now() + 10000; // pause du défilement après un geste
+    if (Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy)) { buzz(6); stepFan(dx < 0 ? 1 : -1); return; }
+    const el = e.target.closest('[data-uid]');
+    if (!el) return;
+    if (el.classList.contains('front')) { const c = collection.find((x) => x.uid === el.dataset.uid); if (c) openSheet(c); }
+    else { const i = fanState.cards.findIndex((c) => c.uid === el.dataset.uid); if (i >= 0) { fanState.cur = i; layoutFan(); } }
+  });
+  fan.addEventListener('pointercancel', () => { x0 = null; });
 }
 
 function bindScrub() {
@@ -912,7 +978,6 @@ const openByUid = (e) => {
   const c = el && collection.find((x) => x.uid === el.dataset.uid);
   if (c) openSheet(c);
 };
-$('#fan').onclick = openByUid;
 $('#movers').onclick = openByUid;
 $('#binder').onclick = openByUid;
 $('#wishlist').onclick = openByUid;
@@ -1073,6 +1138,7 @@ sync.start();
 window.addEventListener('online', () => sync.schedule());
 
 bindScrub();
+bindFan();
 renderSources();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 if (navigator.storage?.persist) navigator.storage.persist();
