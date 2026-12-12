@@ -27,8 +27,13 @@ export function parseNumbers(raw) {
   }
   const codes = [];
   // préfixes Bandai connus uniquement : évite les faux positifs dans le texte japonais
-  for (const m of text.matchAll(/(?<![A-Z\d])(GD|ST|BT|SD|EX|EB|TB|DB|FB|FS|FP|EXB|SB)\s?(\d{1,2})\s*[-–—]\s*(\d{2,3})(?!\d)/g)) {
-    codes.push(`${m[1]}${m[2].padStart(2, '0')}-${m[3]}`);
+  // la police étroite des cartes Gundam fait lire « 6D04-O35 », « GDO4-035 »… : on tolère ces confusions
+  const digits = (x) => x.replace(/O|Q|D/g, '0').replace(/I|L|\|/g, '1').replace(/S/g, '5').replace(/B/g, '8');
+  const codeText = String(raw ?? '').toUpperCase().replace(/(?<![A-Z0-9])[6¢©C(€G]\s?[D0O](?=[0-9OQ][0-9OQIL]?\s*[-–—~_.]\s*[0-9OQ])/g, 'GD').replace(/(?<![A-Z0-9])5T(?=[0-9OQ])/g, 'ST');
+  for (const m of codeText.matchAll(/(?<![A-Z0-9])(GD|ST|BT|SD|EX|EB|TB|DB|FB|FS|FP|EXB|SB)\s?([0-9OQIL]{1,2})\s*[-–—~_.]\s*([0-9OQDILSB|]{2,3})(?![0-9](?<=(?:FB|FS|FP|BT|SD|EX|EB|TB|DB|EXB|SB)\S*))/g)) {
+    // Gundam : toujours 3 chiffres ; les suivants viennent de la case de rareté collée au numéro
+    const set = digits(m[2]), num = digits(/^(GD|ST)$/.test(m[1]) ? m[3].slice(0, 3) : m[3]);
+    if (/^\d+$/.test(set) && /^\d+$/.test(num)) codes.push(`${m[1]}${set.padStart(2, '0')}-${num}`);
   }
   const uniq = (arr, key) => [...new Map(arr.map((x) => [key(x), x])).values()];
   // codes de set imprimés à côté du numéro (M5, SV2a, MEW, PAR…) : servent à départager les candidates
@@ -59,7 +64,7 @@ async function toBitmap(file) {
 const dims = (src) => ({ w: src.videoWidth || src.naturalWidth || src.width, h: src.videoHeight || src.naturalHeight || src.height });
 
 // Recadre (fractions de la zone `rect`, en pixels de la source), agrandit, passe en niveaux de gris contrastés.
-function prepare(bmp, { y0 = 0, y1 = 1, x0 = 0, x1 = 1, targetW = 1400, rect, adaptive = false } = {}) {
+function prepare(bmp, { y0 = 0, y1 = 1, x0 = 0, x1 = 1, targetW = 1400, rect, adaptive = false, light = false } = {}) {
   const { w, h } = dims(bmp);
   const R = rect ?? { x: 0, y: 0, w, h };
   const sx = Math.round(R.x + R.w * x0), sw = Math.round(R.w * (x1 - x0));
@@ -103,7 +108,8 @@ function prepare(bmp, { y0 = 0, y1 = 1, x0 = 0, x1 = 1, targetW = 1400, rect, ad
         const xa = Math.max(0, x - r), xb = Math.min(W, x + r + 1);
         const sum = I[yb * (W + 1) + xb] - I[ya * (W + 1) + xb] - I[yb * (W + 1) + xa] + I[ya * (W + 1) + xa];
         const mean = sum / ((yb - ya) * (xb - xa));
-        const v = g[y * W + x] < mean - 10 ? 0 : 255;
+        // light : texte clair sur fond sombre (numéros Gundam) → on garde ce qui est plus clair que le voisinage
+        const v = (light ? g[y * W + x] > mean + 12 : g[y * W + x] < mean - 10) ? 0 : 255;
         const i = (y * W + x) * 4;
         d[i] = d[i + 1] = d[i + 2] = v;
       }
@@ -166,6 +172,67 @@ export async function rankByImage(photo, rect, candidates, max = 12) {
   return candidates;
 }
 
+// Zones où sont imprimés les numéros, en fractions de la carte (cadre du scanner ou carte détectée sur la photo).
+const ZONES = [
+  { y0: 0.74, y1: 1, x0: 0, x1: 0.6, adaptive: true, targetW: 1000, psm: '3' }, // bas gauche : Pokémon, Dragon Ball
+  { y0: 0, y1: 0.12, x0: 0.45, x1: 1, adaptive: true, light: true, targetW: 1200, psm: '6' }, // haut droite : Gundam (texte blanc)
+  { y0: 0.76, y1: 1, adaptive: true, targetW: 1400, psm: '11' }, // bas complet
+  { y0: 0, y1: 0.12, x0: 0.45, x1: 1, adaptive: true, light: true, targetW: 1200, psm: '11' },
+  { y0: 0.74, y1: 1, x0: 0.4, x1: 1, adaptive: true, targetW: 1000, psm: '3' },
+  { y0: 0.74, y1: 1, x0: 0, x1: 0.6, targetW: 1600, psm: '11' },
+];
+
+// Repère la carte sur une photo : on estime la couleur du fond sur les bords de l'image,
+// puis on garde le plus grand bloc de lignes et de colonnes qui s'en distinguent nettement.
+export function detectCard(src) {
+  const { w, h } = dims(src);
+  const W = 240, H = Math.round((h / w) * W);
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(src, 0, 0, W, H);
+  const d = ctx.getImageData(0, 0, W, H).data;
+  const m = Math.max(2, Math.round(W * 0.03));
+  // couleur du fond = médiane des pixels du bord de l'image (robuste à un coin de table qui dépasse)
+  const hr = new Uint32Array(256), hg = new Uint32Array(256), hb = new Uint32Array(256);
+  let n = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    if (x >= m && x < W - m && y >= m && y < H - m) continue;
+    const i = (y * W + x) * 4; hr[d[i]]++; hg[d[i + 1]]++; hb[d[i + 2]]++; n++;
+  }
+  const med = (hst) => { let acc = 0; for (let v = 0; v < 256; v++) { acc += hst[v]; if (acc >= n / 2) return v; } return 0; };
+  const br = med(hr), bg = med(hg), bb = med(hb);
+  const fg = new Uint8Array(W * H);
+  for (let i = 0, j = 0; i < d.length; i += 4, j++) fg[j] = Math.abs(d[i] - br) + Math.abs(d[i + 1] - bg) + Math.abs(d[i + 2] - bb) > 70 ? 1 : 0;
+  // composantes connexes du masque : la carte est le plus grand bloc aux proportions d'une carte (63×88)
+  const label = new Int32Array(W * H);
+  const stack = new Int32Array(W * H);
+  let best = null, id = 0;
+  for (let start = 0; start < W * H; start++) {
+    if (!fg[start] || label[start]) continue;
+    id++;
+    let sp = 0, minX = W, minY = H, maxX = 0, maxY = 0, count = 0;
+    stack[sp++] = start; label[start] = id;
+    while (sp) {
+      const p = stack[--sp];
+      const x = p % W, y = (p - x) / W;
+      count++;
+      if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+      if (x > 0 && fg[p - 1] && !label[p - 1]) { label[p - 1] = id; stack[sp++] = p - 1; }
+      if (x < W - 1 && fg[p + 1] && !label[p + 1]) { label[p + 1] = id; stack[sp++] = p + 1; }
+      if (y > 0 && fg[p - W] && !label[p - W]) { label[p - W] = id; stack[sp++] = p - W; }
+      if (y < H - 1 && fg[p + W] && !label[p + W]) { label[p + W] = id; stack[sp++] = p + W; }
+    }
+    const bw = maxX - minX + 1, bh = maxY - minY + 1, ratio = bw / bh;
+    if (ratio < 0.6 || ratio > 0.85 || bw < W * 0.25) continue;
+    if (!best || bw * bh > best.bw * best.bh) best = { x0: minX, y0: minY, bw, bh };
+  }
+  if (!best) return null;
+  const { x0, y0 } = best, cw = best.bw, ch = best.bh;
+  const k = w / W;
+  return { x: x0 * k, y: y0 * k, w: cw * k, h: ch * k };
+}
+
 // ---------- OCR ----------
 let workerP;
 function loadScript(src) {
@@ -203,12 +270,18 @@ export async function scanCard(file, onProgress) {
   const passes = [
     { crop: { y0: 0.6, y1: 1, x0: 0, x1: 0.6, targetW: 1000, adaptive: true }, psm: '3' },
     { crop: { y0: 0.55, y1: 1, targetW: 1400, adaptive: true }, psm: '11' },
+    // cartes Gundam : le numéro est en haut à droite
+    { crop: { y0: 0, y1: 0.5, x0: 0.45, x1: 1, targetW: 1400, adaptive: true }, psm: '11' },
+    { crop: { y0: 0, y1: 0.5, x0: 0.45, x1: 1, targetW: 1800 }, psm: '11' },
     { crop: { y0: 0.6, y1: 1, x0: 0, x1: 0.6, targetW: 1800 }, psm: '11' },
     { crop: { y0: 0.55, y1: 1, targetW: 1800 }, psm: '11' },
     { crop: { y0: 0.55, y1: 1, x0: 0.35, x1: 1, targetW: 1800 }, psm: '11' },
     { crop: { targetW: 1600 }, psm: '3' },
   ];
   let text = '';
+  // si la carte est repérée sur la photo, on lit d'abord ses zones de numéro, comme le scanner en direct
+  const card = detectCard(bmp);
+  if (card) passes.unshift(...ZONES.slice(0, 4).map(({ psm, ...z }) => ({ crop: { ...z, rect: card }, psm })));
   for (const { crop, psm } of passes) {
     await worker.setParameters({ tessedit_pageseg_mode: psm });
     const { data } = await worker.recognize(prepare(bmp, crop));
@@ -216,7 +289,7 @@ export async function scanCard(file, onProgress) {
     const found = parseNumbers(text);
     if (found.pokemon.length || found.codes.length) return { ...found, text, thumb };
   }
-  return { ...parseNumbers(text), text, thumb, photo: bmp };
+  return { ...parseNumbers(text), text, thumb, photo: bmp, rect: card ?? undefined, live: !!card };
 }
 
 // ---------- Scan en direct ----------
@@ -326,29 +399,27 @@ export class LiveScanner {
   }
 
   async loop() {
-    let last = '', streak = 0, tries = 0, nameTried = false;
+    const recent = []; let tries = 0, nameTried = false;
     while (this.running) {
       const rect = this.getFrameRect();
       if (!rect || this.video.readyState < 2) { await sleep(200); continue; }
       tries++;
       // alterne plusieurs zones : bas gauche (Pokémon, Dragon Ball), bas complet (Gundam), bande plus haute
-      const band = [
-        { y0: 0.74, y1: 1, x0: 0, x1: 0.6, adaptive: true, targetW: 1000, psm: '3' }, // bas gauche : Pokémon, Dragon Ball
-        { y0: 0.76, y1: 1, adaptive: true, targetW: 1400, psm: '11' }, // bas complet : Gundam
-        { y0: 0.74, y1: 1, x0: 0.4, x1: 1, adaptive: true, targetW: 1000, psm: '3' },
-        { y0: 0.74, y1: 1, x0: 0, x1: 0.6, targetW: 1600, psm: '11' },
-      ][tries % 4];
+      const band = ZONES[tries % ZONES.length];
       await this.worker.setParameters({ tessedit_pageseg_mode: band.psm });
       const crop = prepare(this.video, { ...band, rect });
       const { data } = await this.worker.recognize(crop);
       if (!this.running) return;
       const found = parseNumbers(data.text);
       const key = found.pokemon[0]?.raw ?? found.codes[0] ?? '';
+      // validation quand le même numéro revient deux fois parmi les 8 dernières lectures
+      // (les zones alternent : un numéro Gundam en haut n'est lu qu'une lecture sur trois)
+      recent.push(key);
+      if (recent.length > 8) recent.shift();
       if (key) {
-        streak = key === last ? streak + 1 : 1;
-        last = key;
-        this.onStatus?.(streak >= 2 ? `Numéro ${key} lu` : `Je lis ${key}… garde la carte immobile`);
-        if (streak >= 2) return this.finish(found, data.text, rect);
+        const hits = recent.filter((k) => k === key).length;
+        this.onStatus?.(hits >= 2 ? `Numéro ${key} lu` : `Je lis ${key}… garde la carte immobile`);
+        if (hits >= 2) return this.finish(found, data.text, rect);
       } else if (tries > 4) {
         this.onStatus?.(tries > 12
           ? 'Toujours flou ? Recule un peu, touche l’image pour la mise au point, ou change d’objectif ⟲'
