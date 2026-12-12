@@ -161,11 +161,14 @@
     <div id="scan-frame" class="scan-frame"><span class="scan-zone"></span></div>
     <div class="scan-top">
       <button id="scan-close" class="round-btn" aria-label="Fermer">✕</button>
-      <button id="scan-torch" class="round-btn hidden" aria-label="Lampe">⚡</button>
+      <span class="scan-top-right">
+        <button id="scan-switch" class="round-btn hidden" aria-label="Changer d'objectif">⟲</button>
+        <button id="scan-torch" class="round-btn hidden" aria-label="Lampe">⚡</button>
+      </span>
     </div>
     <p id="scan-hint" class="scan-hint" aria-live="polite">Ouverture de la caméra…</p>
     <div class="scan-bottom">
-      <label class="btn ghost">Choisir une photo<input id="scan-file" type="file" accept="image/*" hidden></label>
+      <label class="btn ghost">Prendre / choisir une photo<input id="scan-file" type="file" accept="image/*" hidden></label>
     </div>
   </dialog>
 
