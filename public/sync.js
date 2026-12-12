@@ -52,7 +52,7 @@ export function mergeHistory(a = [], b = []) {
 
 // ---------- Firebase ----------
 let fbP = null;
-function loadFirebase() {
+export function loadFirebase() {
   fbP ??= Promise.all([
     import(`${CDN}/firebase-app.js`),
     import(`${CDN}/firebase-auth.js`),
@@ -64,7 +64,18 @@ function loadFirebase() {
   return fbP;
 }
 
-export function createSync({ getCollection, getHistory, applyRemote, onState }) {
+// Version publique d'une carte (lien public et teams) : jamais le prix payé ni l'objectif de wishlist.
+export function publicCard(c, valueEur) {
+  return clean({
+    uid: c.uid, source: c.source, refId: c.refId ?? null, name: c.name, set: c.set ?? '', number: c.number ?? '',
+    rarity: c.rarity ?? '', img: c.img ?? '', game: c.game ?? 'Autre', lang: c.lang ?? '', qty: c.qty || 1,
+    condition: c.condition ?? '', variant: c.variant ?? '', list: c.list === 'wish' ? 'wish' : 'owned',
+    value: Math.round((valueEur || 0) * 100) / 100, addedAt: c.addedAt ?? 0,
+  });
+}
+const PROJ_VERSION = 1;
+
+export function createSync({ getCollection, getHistory, applyRemote, onState, project, getProfile }) {
   let user = null;
   let synced = new Map();
   let unsub = [];
@@ -89,6 +100,7 @@ export function createSync({ getCollection, getHistory, applyRemote, onState }) 
       const history = mergeHistory(getHistory(), hist.exists() ? hist.data().items : []);
       await applyRemote(merged, history, { first: true, added: merged.length - getCollection().length });
       await push(true);
+      await ensureProjection();
     } catch (e) {
       set('error', { message: e.message });
       return;
@@ -129,9 +141,13 @@ export function createSync({ getCollection, getHistory, applyRemote, onState }) 
     try {
       const { upserts, deletes } = diffForPush(getCollection(), synced);
       if (upserts.length || deletes.length || force) set('syncing');
+      const byUid = new Map(getCollection().map((c) => [c.uid, c]));
       const ops = [
         ...upserts.map((u) => (b) => b.set(F.doc(db, 'users', user.uid, 'cards', u.card.uid), u.card)),
         ...deletes.map((id) => (b) => b.delete(F.doc(db, 'users', user.uid, 'cards', id))),
+        // version publique, lue par le lien public et les teams
+        ...upserts.map((u) => (b) => b.set(F.doc(db, 'profiles', user.uid, 'cards', u.card.uid), project(byUid.get(u.card.uid) ?? u.card))),
+        ...deletes.map((id) => (b) => b.delete(F.doc(db, 'profiles', user.uid, 'cards', id))),
       ];
       for (let i = 0; i < ops.length; i += 400) {
         const batch = F.writeBatch(db);
@@ -141,6 +157,7 @@ export function createSync({ getCollection, getHistory, applyRemote, onState }) 
       upserts.forEach((u) => synced.set(u.card.uid, u.sig));
       deletes.forEach((id) => synced.delete(id));
       await F.setDoc(F.doc(db, 'users', user.uid, 'meta', 'history'), { items: getHistory().slice(-730), updatedAt: Date.now() });
+      await writeProfile();
       set('ok', { at: Date.now() });
     } catch (e) {
       set(navigator.onLine === false ? 'offline' : 'error', { message: e.message });
@@ -148,6 +165,28 @@ export function createSync({ getCollection, getHistory, applyRemote, onState }) 
       pushing = false;
       if (again) { again = false; schedule(); }
     }
+  }
+
+  // fiche publique : nom, photo, statistiques (les champs « public » et « teams » sont gérés ailleurs)
+  async function writeProfile(extra = {}) {
+    const { db, F } = await loadFirebase();
+    await F.setDoc(F.doc(db, 'profiles', user.uid), clean({
+      name: user.displayName || 'Collectionneur', photo: user.photoURL || '', ...getProfile(), ...extra, updatedAt: Date.now(),
+    }), { merge: true });
+  }
+
+  // première fois : recopie toutes les cartes dans leur version publique
+  async function ensureProjection() {
+    const { db, F } = await loadFirebase();
+    const prof = await F.getDoc(F.doc(db, 'profiles', user.uid));
+    if (prof.exists() && prof.data().projVersion === PROJ_VERSION) return;
+    const cards = getCollection();
+    for (let i = 0; i < cards.length; i += 400) {
+      const batch = F.writeBatch(db);
+      cards.slice(i, i + 400).forEach((c) => batch.set(F.doc(db, 'profiles', user.uid, 'cards', c.uid), project(c)));
+      await batch.commit();
+    }
+    await writeProfile({ projVersion: PROJ_VERSION });
   }
 
   function schedule() {

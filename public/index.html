@@ -21,6 +21,10 @@
     <!-- ACCUEIL -->
     <section id="view-home" class="view active" aria-labelledby="home-title">
       <h1 id="home-title" class="sr-only">Ma collection</h1>
+      <div class="home-actions">
+        <button id="share-btn" class="icon-btn" aria-label="Partager mon classeur"><i class="i-share"></i></button>
+        <button id="settings-btn" class="icon-btn" aria-label="Réglages"><i class="i-set"></i></button>
+      </div>
       <div id="fan" class="fan" aria-label="Tes cartes les plus chères"></div>
       <p id="fan-caption" class="fan-caption" aria-live="polite"></p>
       <div class="worth">
@@ -107,9 +111,27 @@
       <ul id="wishlist" class="rows"></ul>
     </section>
 
+    <!-- TEAM -->
+    <section id="view-team" class="view" aria-labelledby="team-title">
+      <header class="page-head"><h1 id="team-title">Team</h1></header>
+      <div id="team-body"></div>
+    </section>
+
+    <!-- CLASSEUR D'UN AUTRE -->
+    <section id="view-profile" class="view" aria-labelledby="prof-title">
+      <header class="page-head">
+        <button id="prof-back" class="icon-btn" aria-label="Retour">←</button>
+      </header>
+      <div id="prof-body"></div>
+    </section>
+
     <!-- RÉGLAGES -->
     <section id="view-settings" class="view" aria-labelledby="set-title">
-      <header class="page-head"><h1 id="set-title">Réglages</h1></header>
+      <header class="page-head"><h1 id="set-title">Réglages</h1><button class="icon-btn" data-go="home" aria-label="Retour">←</button></header>
+      <div class="panel">
+        <h2>Ton profil</h2>
+        <div id="me-body"></div>
+      </div>
       <div class="panel">
         <h2>Compte</h2>
         <div id="account-body"></div>
@@ -140,7 +162,7 @@
     <button data-view="binder"><i class="i-binder"></i>Classeur</button>
     <button data-view="add" class="dock-add" aria-label="Ajouter une carte"><span>+</span></button>
     <button data-view="wish"><i class="i-wish"></i>Wishlist</button>
-    <button data-view="settings"><i class="i-set"></i>Réglages</button>
+    <button data-view="team"><i class="i-team"></i>Team</button>
   </nav>
 
   <!-- Fiche carte -->
