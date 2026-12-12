@@ -860,6 +860,7 @@ async function openScanner() {
   try {
     await live.start();
     $('#scan-torch').classList.toggle('hidden', !live.canTorch);
+    $('#scan-switch').classList.toggle('hidden', !live.canSwitch);
   } catch (e) {
     dlg.close();
     toast(e.name === 'NotAllowedError' ? 'Caméra refusée : choisis une photo à la place' : 'Caméra indisponible : choisis une photo');
@@ -949,6 +950,19 @@ $('#manual-btn').onclick = () => openForm({
 $('#scan-open').onclick = () => { buzz(8); openScanner(); };
 $('#scan-close').onclick = closeScanner;
 $('#scanner').addEventListener('close', () => { live?.stop(); live = null; });
+$('#scan-switch').onclick = async () => {
+  torchOn = false;
+  $('#scan-torch').classList.remove('on');
+  const label = await live?.switchCamera();
+  if (label != null) toast('Objectif changé');
+  $('#scan-torch').classList.toggle('hidden', !live?.canTorch);
+};
+// toucher l'image relance la mise au point à cet endroit
+$('#scan-video').addEventListener('click', (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  live?.refocus((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+  buzz(6);
+});
 let torchOn = false;
 $('#scan-torch').onclick = async () => { torchOn = !torchOn; if (await live?.torch(torchOn)) $('#scan-torch').classList.toggle('on', torchOn); };
 $('#scan-file').onchange = (e) => {

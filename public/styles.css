@@ -239,6 +239,7 @@ input, select, textarea {
 @keyframes sweep { to { top: 85%; } }
 .scanner.done .scan-frame { outline: 4px solid var(--up); }
 .scan-top { position: absolute; top: calc(14px + env(safe-area-inset-top)); left: 14px; right: 14px; display: flex; justify-content: space-between; }
+.scan-top-right { display: flex; gap: 10px; }
 .round-btn { width: 46px; height: 46px; border-radius: 50%; border: 0; background: rgba(23,21,42,.7); color: #fff; font-size: 18px; backdrop-filter: blur(8px); }
 .round-btn.on { background: #ffe6a3; color: var(--ink); }
 .scan-hint { position: absolute; left: 0; right: 0; top: calc(46% + min(39vw * 88 / 63, 31dvh) + 18px); text-align: center; margin: 0; padding: 0 24px;

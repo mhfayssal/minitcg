@@ -227,22 +227,95 @@ export class LiveScanner {
     this.running = false;
   }
 
-  async start() {
+  // Sur Android, « caméra arrière » désigne souvent l'ultra grand-angle, à mise au point fixe : l'image reste floue
+  // de près. On choisit donc l'objectif principal (autofocus), d'après le nom de la caméra et ses capacités.
+  async openStream(deviceId) {
+    this.stream?.getTracks().forEach((t) => t.stop());
+    const base = { width: { ideal: 1920 }, height: { ideal: 1080 } };
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } },
+      video: deviceId ? { ...base, deviceId: { exact: deviceId } } : { ...base, facingMode: { ideal: 'environment' } },
     });
     this.video.srcObject = this.stream;
     await this.video.play();
     this.track = this.stream.getVideoTracks()[0];
-    try { await this.track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch {}
+    return this.track;
+  }
+
+  caps() {
+    try { return this.track?.getCapabilities?.() ?? {}; } catch { return {}; }
+  }
+
+  async backCameras() {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+    const backs = devs.filter((d) => /back|rear|arri[eè]re|environment|principal|main/i.test(d.label));
+    const pool = backs.length ? backs : devs;
+    const score = (d) => {
+      const l = d.label.toLowerCase();
+      let sc = 0;
+      if (/ultra|wide|grand|0[.,]5|macro|tele|zoom|depth|profondeur|infra|\bir\b/.test(l)) sc -= 10;
+      const m = l.match(/camera2? ?(\d+)/);
+      if (m) sc -= Number(m[1]) * 0.1; // « camera2 0 » est l'objectif principal sur la plupart des Android
+      return sc;
+    };
+    return [...pool].sort((x, y) => score(y) - score(x));
+  }
+
+  async start() {
+    await this.openStream(localStorage.getItem('classeur-cam') || undefined).catch(() => this.openStream());
+    // les noms des caméras ne sont lisibles qu'une fois l'autorisation donnée
+    try {
+      this.cameras = await this.backCameras();
+      if (!localStorage.getItem('classeur-cam')) {
+        let ok = false;
+        for (const cam of this.cameras.slice(0, 3)) {
+          if (cam.deviceId !== this.track.getSettings?.().deviceId) await this.openStream(cam.deviceId);
+          if ((this.caps().focusMode ?? []).includes('continuous') || !this.caps().focusMode) { ok = true; break; }
+        }
+        if (!ok && this.cameras[0] && this.cameras[0].deviceId !== this.track.getSettings?.().deviceId) await this.openStream(this.cameras[0].deviceId);
+      }
+    } catch {}
+    await this.tuneFocus();
     this.running = true;
     this.onStatus?.('Préparation de la lecture…');
     progressCb = null;
     this.worker = await getWorker();
     if (!this.running) return;
-    this.onStatus?.('Place la carte dans le cadre');
+    this.onStatus?.('Place la carte dans le cadre, à 15-20 cm');
     this.loop();
+  }
+
+  // mise au point continue + léger zoom : on tient la carte un peu plus loin, au-delà de la distance minimale de netteté
+  async tuneFocus() {
+    const c = this.caps();
+    const adv = {};
+    if ((c.focusMode ?? []).includes('continuous')) adv.focusMode = 'continuous';
+    if (c.zoom?.max >= 1.5) adv.zoom = Math.min(c.zoom.max, 1.8);
+    if (Object.keys(adv).length) { try { await this.track.applyConstraints({ advanced: [adv] }); } catch {} }
+  }
+
+  // toucher l'image relance la mise au point
+  async refocus(x = 0.5, y = 0.5) {
+    const c = this.caps();
+    try {
+      const adv = { pointsOfInterest: [{ x, y }] };
+      if ((c.focusMode ?? []).includes('single-shot')) adv.focusMode = 'single-shot';
+      await this.track.applyConstraints({ advanced: [adv] });
+      setTimeout(() => this.tuneFocus(), 1500);
+    } catch {}
+  }
+
+  get canSwitch() { return (this.cameras?.length ?? 0) > 1; }
+
+  async switchCamera() {
+    if (!this.canSwitch) return null;
+    const current = this.track.getSettings?.().deviceId;
+    const i = this.cameras.findIndex((c) => c.deviceId === current);
+    const next = this.cameras[(i + 1) % this.cameras.length];
+    await this.openStream(next.deviceId);
+    localStorage.setItem('classeur-cam', next.deviceId);
+    await this.tuneFocus();
+    return next.label;
   }
 
   get canTorch() {
@@ -277,7 +350,9 @@ export class LiveScanner {
         this.onStatus?.(streak >= 2 ? `Numéro ${key} lu` : `Je lis ${key}… garde la carte immobile`);
         if (streak >= 2) return this.finish(found, data.text, rect);
       } else if (tries > 4) {
-        this.onStatus?.('Approche la carte : le numéro en bas doit être net');
+        this.onStatus?.(tries > 12
+          ? 'Toujours flou ? Recule un peu, touche l’image pour la mise au point, ou change d’objectif ⟲'
+          : 'Le numéro en bas doit être net : recule un peu si c’est flou');
       }
       // toutes les 6 lectures sans numéro : photo pleine résolution (si le téléphone le permet), lecture plus fine
       if (!key && tries % 6 === 0 && 'ImageCapture' in globalThis) {
