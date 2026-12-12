@@ -986,6 +986,12 @@ function profileStats() {
 }
 
 // ---------- Partager mon classeur ----------
+// copie dans le presse-papiers, sinon affiche le lien à copier à la main
+async function copyText(text, done = 'Lien copié') {
+  try { await navigator.clipboard.writeText(text); toast(done); }
+  catch { prompt('Copie ce lien :', text); }
+}
+
 async function openShareSheet() {
   const user = sync.user;
   let prof = null;
@@ -1027,7 +1033,7 @@ async function openShareSheet() {
     if (act === 'google') { sheet.close(); await doSignIn(); }
     if (act === 'send-link') {
       if (navigator.share) navigator.share({ title: 'Mon classeur', text: 'Regarde ma collection de cartes', url }).catch(() => {});
-      else { await navigator.clipboard?.writeText(url); toast('Lien copié'); }
+      else await copyText(url);
     }
     if (act === 'image') {
       e.target.closest('button').textContent = 'Création…';
@@ -1101,7 +1107,7 @@ function openForeignCard(c, prof) {
         <p>${esc(c.set)}${c.number ? ` · n° ${esc(c.number)}` : ''} · ${esc(c.lang)}${c.qty > 1 ? ` · ${c.qty} exemplaires` : ''}</p></div>
       <div class="stat-row"><div><span>${c.value ? eur(c.value) : '—'}</span><small>cote</small></div>
         <div><span>${esc(prof?.name?.split(' ')[0] ?? '')}</span><small>${c.list === 'wish' ? 'la cherche' : 'l’a'}</small></div>
-        <div><span>${have ? 'Oui' : 'Non'}</span><small>dans ton classeur</small></div></div>
+        ${!sync.user && !owned().length ? `<div><span>${esc(c.lang || '—')}</span><small>langue</small></div>` : `<div><span>${have ? 'Oui' : 'Non'}</span><small>dans ton classeur</small></div>`}</div>
       ${!have && !wished && c.list !== 'wish' ? '<button class="btn foil wide" data-act="wish">Ajouter à ma wishlist</button>' : ''}
       ${wished ? '<p class="hint" style="text-align:center">Déjà dans ta wishlist</p>' : ''}
     </div>`;
@@ -1178,7 +1184,7 @@ async function renderTeam(force = false) {
   $('#team-invite').onclick = () => {
     const url = social.inviteUrl(team);
     if (navigator.share) navigator.share({ title: `Rejoins la team ${team.name}`, text: `Rejoins ma team « ${team.name} » sur Classeur`, url }).catch(() => {});
-    else { navigator.clipboard?.writeText(url); toast('Lien d’invitation copié'); }
+    else copyText(url, 'Lien d’invitation copié');
   };
   $('#team-leave').onclick = async () => {
     const owner = team.owner === sync.user.uid;
