@@ -37,11 +37,17 @@ h2 { font-size: 15px; font-weight: 600; margin: 0 0 12px; color: var(--paper); }
 .page-head { display: flex; align-items: center; justify-content: space-between; }
 
 /* ---------- Accueil : l'éventail de tes meilleures cartes ---------- */
-.fan { position: relative; height: 262px; margin: 6px 0 0; perspective: 900px; }
-.fan .tcg { position: absolute; left: 50%; bottom: 44px; width: 132px; margin-left: -66px; transform-origin: 50% 130%; cursor: pointer; }
-.fan .tcg:nth-child(1) { transform: rotate(-14deg) translateX(-62px); z-index: 1; }
-.fan .tcg:nth-child(2) { transform: translateY(-14px); z-index: 3; width: 150px; margin-left: -75px; }
-.fan .tcg:nth-child(3) { transform: rotate(14deg) translateX(62px); z-index: 2; }
+.fan { position: relative; height: 290px; margin: 6px 0 0; perspective: 900px; }
+.fan { touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.fan .tcg { position: absolute; left: 50%; bottom: 44px; width: 132px; margin-left: -66px; transform-origin: 50% 130%; cursor: pointer;
+  transition: transform .6s cubic-bezier(.2,.8,.2,1), opacity .45s; }
+.fan .tcg img { pointer-events: none; -webkit-user-drag: none; }
+/* reflet qui traverse la carte quand elle arrive au centre */
+.fan .tcg::before { content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none; opacity: 0;
+  background: linear-gradient(115deg, transparent 30%, rgba(255,255,255,.65) 45%, transparent 60%); background-size: 250% 100%; mix-blend-mode: soft-light; }
+.fan .tcg.sweep::before { animation: fan-sweep 1.1s ease-out .2s 1; }
+@keyframes fan-sweep { from { opacity: 1; background-position: 120% 0; } to { opacity: 1; background-position: -60% 0; } }
+.fan-caption { text-align: center; color: var(--muted); font-size: 14px; margin: -30px 0 6px; min-height: 20px; position: relative; z-index: 4; }
 .fan-empty { display: grid; place-items: center; height: 100%; }
 .fan-empty .sleeve-ghost { width: 140px; aspect-ratio: 63/88; border: 2px dashed var(--sleeve-2); border-radius: 10px; display: grid; place-items: center; color: var(--muted); text-align: center; font-size: 14px; padding: 12px; }
 
