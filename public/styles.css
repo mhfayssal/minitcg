@@ -256,6 +256,23 @@ input, select, textarea {
 .results li.best { outline: 2px solid #b9a2ff; }
 .best-tag { display: inline-block; font-size: 11px; font-weight: 700; color: var(--ink); background: var(--foil); border-radius: 6px; padding: 1px 6px; margin-bottom: 3px; }
 
+/* ---------- Installation ---------- */
+.install-banner { display: flex; align-items: center; gap: 10px; background: var(--sleeve); border: 1px solid var(--line);
+  border-radius: 16px; padding: 10px 10px 10px 12px; margin: 0 0 14px; }
+.install-banner img { border-radius: 10px; flex: none; }
+.install-banner span { flex: 1; min-width: 0; }
+.install-banner strong { display: block; font-size: 15px; }
+.install-banner small { color: var(--muted); font-size: 12px; }
+.install-banner .btn { padding: 8px 14px; font-size: 14px; }
+.install-banner .close { width: 32px; height: 32px; font-size: 13px; border: 0; background: none; color: var(--muted); }
+.steps { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 12px; counter-reset: step; }
+.steps li { display: flex; gap: 12px; align-items: center; background: var(--ink); border-radius: 14px; padding: 12px; counter-increment: step; }
+.steps li::before { content: counter(step); width: 28px; height: 28px; border-radius: 50%; background: var(--foil); color: var(--ink);
+  font-weight: 800; display: grid; place-items: center; flex: none; }
+.steps .key { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 8px;
+  background: var(--sleeve-2); vertical-align: middle; margin: 0 2px; font-weight: 700; }
+.steps .key svg { width: 18px; height: 18px; fill: none; stroke: var(--paper); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
