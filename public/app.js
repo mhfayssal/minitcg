@@ -309,7 +309,8 @@ function layoutFan(sweep = true) {
     el.classList.toggle('sweep', o === 0 && sweep && !reducedMotion());
     if (o === 0) { el.style.transform = 'translateY(-14px) scale(1.14)'; el.style.zIndex = 5; el.style.opacity = 1; }
     else if (Math.abs(o) === 1) { el.style.transform = `rotate(${o * 14}deg) translateX(${o * 62}px)`; el.style.zIndex = 3; el.style.opacity = 1; }
-    else { el.style.transform = `rotate(${o * 20}deg) translateX(${o * 74}px) scale(.85)`; el.style.zIndex = 1; el.style.opacity = 0; }
+    // cartes en attente : cachées derrière la carte du centre (sinon elles débordent de l'écran)
+    else { el.style.transform = `rotate(${Math.sign(o) * 6}deg) translateX(${Math.sign(o) * 20}px) scale(.8)`; el.style.zIndex = 1; el.style.opacity = 0; }
   });
   const c = cards[cur];
   $('#fan-caption').textContent = c ? `${c.name}${unitEur(c) ? ` · ${eur(unitEur(c))}` : ''}` : '';
