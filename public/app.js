@@ -1,6 +1,7 @@
 // Classeur — suivi de collection TCG, sans backend. Tout est stocké dans IndexedDB sur l'appareil.
 import { scanCard, thumbnail, rankByImage, LiveScanner } from './scan.js';
-import { createSync } from './sync.js';
+import { createSync, publicCard } from './sync.js';
+import * as social from './social.js';
 
 // ---------- Stockage ----------
 const dbp = new Promise((res, rej) => {
@@ -964,14 +965,388 @@ async function importJson(file) {
   }
 }
 
+// ---------- Partage et teams ----------
+const cardKey = (c) => (c.refId != null && c.source && c.source !== 'manual' ? `${c.source}:${c.refId}` : `${norm(c.name)}|${norm(c.number)}`);
+const initials = (n) => esc(String(n || '?').trim().slice(0, 1).toUpperCase());
+const avatar = (photo, name) => (photo ? `<img class="avatar-img" src="${esc(photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-img" style="background:var(--foil)">${initials(name)}</span>`);
+
+function profileStats() {
+  const mine = owned();
+  const total = Math.round(totalEur() * 100) / 100;
+  const from = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+  const past = history.filter((h) => h.day <= from).at(-1) ?? history[0];
+  const games = {};
+  mine.forEach((c) => { const g = c.game || 'Autre'; games[g] = (games[g] ?? 0) + (c.qty || 1); });
+  const top = [...mine].sort((a, b) => unitEur(b) - unitEur(a)).slice(0, 5)
+    .map((c) => ({ name: c.name, img: c.img?.startsWith('data:') ? '' : (c.img ?? ''), value: Math.round(unitEur(c) * 100) / 100 }));
+  return {
+    total, count: mine.reduce((sum, c) => sum + (c.qty || 1), 0), refs: mine.length,
+    delta30: past ? Math.round((total - past.total) * 100) / 100 : 0, games, top,
+  };
+}
+
+// ---------- Partager mon classeur ----------
+async function openShareSheet() {
+  const user = sync.user;
+  let prof = null;
+  if (user) { try { prof = await social.fetchProfile(user.uid); } catch {} }
+  const isPublic = !!prof?.public;
+  const url = user ? social.shareUrl(user.uid) : '';
+  $('#sheet-body').innerHTML = `
+    <div class="sheet-inner">
+      <div class="grabber"></div>
+      <h2 class="sheet-h">Partager mon classeur</h2>
+      <div class="panel">
+        ${user ? `
+          <label class="switch"><span><strong>Lien public</strong><br><span class="hint">Lecture seule, sans compte. Tes prix payés restent privés.</span></span>
+            <input type="checkbox" id="pub-toggle" ${isPublic ? 'checked' : ''} aria-label="Activer le lien public"></label>
+          <div class="link-box ${isPublic ? '' : 'hidden'}" id="pub-link">
+            <input readonly value="${esc(url)}" aria-label="Lien public"><button class="btn" data-act="send-link">Envoyer</button>
+          </div>` : `
+          <p class="hint">Le lien public demande un compte : c'est lui qui publie ton classeur en ligne.</p>
+          <button class="btn google wide" data-act="google">${G_LOGO}Continuer avec Google</button>`}
+      </div>
+      <div class="panel">
+        <strong>Image récap</strong>
+        <p class="hint">Valeur, nombre de cartes et tes 3 plus belles cartes, à envoyer sur WhatsApp ou Instagram.</p>
+        <button class="btn ghost wide" data-act="image">Créer l'image</button>
+      </div>
+    </div>`;
+  const sheet = $('#sheet');
+  $('#pub-toggle')?.addEventListener('change', async (e) => {
+    const on = e.target.checked;
+    try {
+      await social.setPublic(user.uid, on);
+      $('#pub-link').classList.toggle('hidden', !on);
+      toast(on ? 'Lien public activé' : 'Lien public désactivé');
+    } catch (err) { e.target.checked = !on; toast(`Impossible : ${err.code ?? err.message}`); }
+  });
+  sheet.onclick = async (e) => {
+    if (e.target === sheet) return sheet.close();
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'google') { sheet.close(); await doSignIn(); }
+    if (act === 'send-link') {
+      if (navigator.share) navigator.share({ title: 'Mon classeur', text: 'Regarde ma collection de cartes', url }).catch(() => {});
+      else { await navigator.clipboard?.writeText(url); toast('Lien copié'); }
+    }
+    if (act === 'image') {
+      e.target.closest('button').textContent = 'Création…';
+      const st = profileStats();
+      const blob = await social.shareImage({
+        name: user?.displayName?.split(' ')[0] || 'moi', total: eur(st.total), count: st.count,
+        games: Object.keys(st.games).join(', '),
+        top: [...owned()].sort((a, b) => unitEur(b) - unitEur(a)).slice(0, 3).map((c) => ({ name: c.name, img: c.img, value: eur(unitEur(c)) })),
+      });
+      const file = new File([blob], 'mon-classeur.png', { type: 'image/png' });
+      if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: 'Mon classeur' }).catch(() => {});
+      else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); }
+      e.target.closest('button').textContent = 'Créer l’image';
+    }
+  };
+  if (!sheet.open) sheet.showModal();
+}
+
+// ---------- Classeur d'un autre (lien public ou membre de team) ----------
+const viewState = { uid: null, tab: 'owned', cards: [], prof: null, from: 'home' };
+async function openProfile(uid, from = 'home') {
+  Object.assign(viewState, { uid, tab: 'owned', cards: [], prof: null, from });
+  showView('profile', { focus: false });
+  $('#prof-body').innerHTML = '<p class="hint">Chargement du classeur…</p>';
+  try {
+    const [prof, cards] = await Promise.all([social.fetchProfile(uid), social.fetchCards(uid)]);
+    if (!prof) throw new Error('introuvable');
+    Object.assign(viewState, { prof, cards });
+    renderProfile();
+  } catch (e) {
+    $('#prof-body').innerHTML = `<p class="empty">Ce classeur n'est pas partagé, ou le lien a été désactivé.</p>`;
+  }
+}
+
+function renderProfile() {
+  const { prof, cards, tab } = viewState;
+  const mineKeys = new Set(owned().map(cardKey));
+  const myWish = new Set(wishes().map(cardKey));
+  const list = cards.filter((c) => (tab === 'wish' ? c.list === 'wish' : c.list !== 'wish')).sort((a, b) => b.value - a.value);
+  const own = cards.filter((c) => c.list !== 'wish');
+  const total = own.reduce((s2, c) => s2 + c.value * (c.qty || 1), 0);
+  const isMe = sync.user?.uid === viewState.uid;
+  $('#prof-body').innerHTML = `
+    <div class="prof-head">${avatar(prof.photo, prof.name)}
+      <div><h1>${esc(prof.name || 'Collectionneur')}</h1>
+      <div class="prof-stats"><span><b>${eur(total)}</b></span><span><b>${own.reduce((s2, c) => s2 + (c.qty || 1), 0)}</b> cartes</span></div></div></div>
+    <div class="seg" id="prof-tabs"><button data-t="owned" class="${tab !== 'wish' ? 'on' : ''}">Classeur</button><button data-t="wish" class="${tab === 'wish' ? 'on' : ''}">Wishlist</button></div>
+    ${list.length ? `<div class="binder-page"><div class="pockets">${list.map((c) => {
+      const tag = !isMe && tab !== 'wish' && myWish.has(cardKey(c)) ? '<span class="qty" style="background:var(--foil)">ta wishlist</span>'
+        : !isMe && tab === 'wish' && mineKeys.has(cardKey(c)) ? '<span class="qty" style="background:var(--foil)">tu l’as</span>'
+        : c.qty > 1 ? `<span class="qty">×${c.qty}</span>` : '';
+      return `<button class="pocket" data-pc="${esc(c.uid)}" aria-label="${esc(c.name)}">${cardEl(c, { holo: c.value >= HOLO_FROM })}${tag}${c.value ? `<span class="tag">${eur(c.value * (c.qty || 1))}</span>` : ''}</button>`;
+    }).join('')}</div></div>` : `<p class="empty">${tab === 'wish' ? 'Wishlist vide.' : 'Classeur vide pour l’instant.'}</p>`}`;
+  $('#prof-tabs').onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) { viewState.tab = b.dataset.t; renderProfile(); } };
+  $('#prof-body .pockets')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-pc]');
+    const c = b && viewState.cards.find((x) => x.uid === b.dataset.pc);
+    if (c) openForeignCard(c, prof);
+  });
+}
+
+// fiche en lecture seule d'une carte d'un autre ; on peut l'ajouter à sa wishlist
+function openForeignCard(c, prof) {
+  const have = owned().some((x) => cardKey(x) === cardKey(c));
+  const wished = wishes().some((x) => cardKey(x) === cardKey(c));
+  $('#sheet-body').innerHTML = `
+    <div class="sheet-inner">
+      <div class="grabber"></div>
+      ${cardEl(c, { holo: true, cls: 'big-card' })}
+      <div class="sheet-title"><h2>${esc(c.name)}</h2>
+        <p>${esc(c.set)}${c.number ? ` · n° ${esc(c.number)}` : ''} · ${esc(c.lang)}${c.qty > 1 ? ` · ${c.qty} exemplaires` : ''}</p></div>
+      <div class="stat-row"><div><span>${c.value ? eur(c.value) : '—'}</span><small>cote</small></div>
+        <div><span>${esc(prof?.name?.split(' ')[0] ?? '')}</span><small>${c.list === 'wish' ? 'la cherche' : 'l’a'}</small></div>
+        <div><span>${have ? 'Oui' : 'Non'}</span><small>dans ton classeur</small></div></div>
+      ${!have && !wished && c.list !== 'wish' ? '<button class="btn foil wide" data-act="wish">Ajouter à ma wishlist</button>' : ''}
+      ${wished ? '<p class="hint" style="text-align:center">Déjà dans ta wishlist</p>' : ''}
+    </div>`;
+  bindTilt($('#sheet-body .big-card'));
+  const sheet = $('#sheet');
+  sheet.onclick = async (e) => {
+    if (e.target === sheet) return sheet.close();
+    if (e.target.closest('[data-act="wish"]')) {
+      collection.push({ uid: uid(), source: c.source, refId: c.refId, name: c.name, set: c.set, number: c.number, img: c.img, rarity: c.rarity,
+        game: c.game, lang: c.lang, qty: 1, condition: 'NM', variant: c.variant || 'normal', list: 'wish', addedAt: Date.now(),
+        price: c.value ? { value: c.value, currency: 'EUR', at: Date.now() } : null });
+      await persist(); renderAll(); buzz(18); sheet.close(); toast('Ajoutée à ta wishlist');
+    }
+  };
+  if (!sheet.open) sheet.showModal();
+}
+
+// ---------- Teams ----------
+const teamState = { teams: null, sel: null, tab: 'rank', members: {}, cards: {}, loading: false, q: '' };
+
+async function loadTeams(force = false) {
+  if (!sync.user) return [];
+  if (teamState.teams && !force) return teamState.teams;
+  teamState.teams = await social.myTeams(sync.user);
+  if (!teamState.teams.some((t) => t.id === teamState.sel)) teamState.sel = teamState.teams[0]?.id ?? null;
+  return teamState.teams;
+}
+
+async function loadTeamData(team) {
+  const ids = team.members;
+  await Promise.all(ids.map(async (id) => {
+    if (!teamState.members[id]) teamState.members[id] = await social.fetchProfile(id).catch(() => null);
+    if (!teamState.cards[id]) teamState.cards[id] = await social.fetchCards(id).catch(() => []);
+  }));
+}
+
+async function renderTeam(force = false) {
+  const body = $('#team-body');
+  if (!sync.user) {
+    body.innerHTML = `<div class="panel" style="text-align:center"><div class="vault" aria-hidden="true"></div>
+      <h2>Collectionne à plusieurs</h2><p class="hint">Crée une team avec tes amis : vous voyez vos classeurs, un classement, qui a quelle carte et les échanges possibles. Il faut un compte.</p>
+      <button class="btn google wide" id="team-signin">${G_LOGO}Continuer avec Google</button></div>`;
+    $('#team-signin').onclick = doSignIn;
+    return;
+  }
+  if (!teamState.teams || force) body.innerHTML = '<p class="hint">Chargement…</p>';
+  let teams;
+  try { teams = await loadTeams(force); } catch (e) { body.innerHTML = `<p class="empty">Impossible de charger tes teams (${esc(e.code ?? e.message)}).</p>`; return; }
+  const team = teams.find((t) => t.id === teamState.sel);
+  body.innerHTML = `
+    <div class="team-chips" id="team-chips">${teams.map((t) => `<button data-tid="${t.id}" class="${t.id === teamState.sel ? 'on' : ''}">${esc(t.name)}</button>`).join('')}
+      ${teams.length < social.MAX_TEAMS ? '<button data-tid="new">+ Créer une team</button>' : ''}</div>
+    ${team ? `
+      <div class="team-head"><div><h2>${esc(team.name)}</h2><span class="hint">${team.members.length} membre${team.members.length > 1 ? 's' : ''}</span></div>
+        <button class="btn" id="team-invite">Inviter</button></div>
+      <div class="seg" id="team-tabs">
+        <button data-t="rank" class="${teamState.tab === 'rank' ? 'on' : ''}">Classement</button>
+        <button data-t="who" class="${teamState.tab === 'who' ? 'on' : ''}">Qui a quoi</button>
+        <button data-t="trade" class="${teamState.tab === 'trade' ? 'on' : ''}">Échanges</button></div>
+      <div id="team-tab"><p class="hint">Chargement des classeurs…</p></div>
+      <button class="btn ghost wide" id="team-leave">${team.owner === sync.user.uid ? 'Supprimer la team' : 'Quitter la team'}</button>
+      ${team.owner === sync.user.uid ? '<button class="btn ghost wide" id="team-newcode">Désactiver l’ancien lien d’invitation</button>' : ''}`
+    : `<div class="panel" style="text-align:center"><h2>Pas encore de team</h2><p class="hint">Crée-en une et envoie le lien d'invitation à tes amis. Pour en rejoindre une, ouvre le lien qu'on t'a envoyé.</p>
+      <button class="btn foil wide" data-new="1">Créer une team</button></div>`}`;
+  $('#team-chips').onclick = (e) => {
+    const b = e.target.closest('[data-tid]');
+    if (!b) return;
+    if (b.dataset.tid === 'new') return createTeamFlow();
+    teamState.sel = b.dataset.tid; renderTeam();
+  };
+  body.querySelector('[data-new]')?.addEventListener('click', createTeamFlow);
+  if (!team) return;
+  $('#team-tabs').onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) { teamState.tab = b.dataset.t; renderTeam(); } };
+  $('#team-invite').onclick = () => {
+    const url = social.inviteUrl(team);
+    if (navigator.share) navigator.share({ title: `Rejoins la team ${team.name}`, text: `Rejoins ma team « ${team.name} » sur Classeur`, url }).catch(() => {});
+    else { navigator.clipboard?.writeText(url); toast('Lien d’invitation copié'); }
+  };
+  $('#team-leave').onclick = async () => {
+    const owner = team.owner === sync.user.uid;
+    if (!confirm(owner ? `Supprimer la team « ${team.name} » pour tous ses membres ?` : `Quitter la team « ${team.name} » ?`)) return;
+    try {
+      if (owner) await social.deleteTeam(sync.user, team, teamState.teams);
+      else await social.leaveTeam(sync.user, team, teamState.teams);
+      toast(owner ? 'Team supprimée' : 'Tu as quitté la team');
+      renderTeam(true);
+    } catch (err) { toast(`Impossible : ${err.code ?? err.message}`); }
+  };
+  $('#team-newcode')?.addEventListener('click', async () => {
+    if (!confirm('Créer un nouveau lien d’invitation ? L’ancien ne marchera plus.')) return;
+    team.inviteCode = await social.newInviteCode(team);
+    toast('Nouveau lien prêt : touche Inviter pour l’envoyer');
+  });
+  await loadTeamData(team);
+  if (teamState.sel === team.id) renderTeamTab(team);
+}
+
+function renderTeamTab(team) {
+  const box = $('#team-tab');
+  const me = sync.user.uid;
+  const name = (id) => teamState.members[id]?.name ?? team.memberInfo?.[id]?.name ?? 'Membre';
+  const first = (id) => esc(name(id).split(' ')[0]);
+  if (teamState.tab === 'rank') {
+    const rows = team.members.map((id) => ({ id, p: teamState.members[id], st: teamState.members[id]?.stats ?? {} }))
+      .sort((a, b) => (b.st.total ?? 0) - (a.st.total ?? 0));
+    box.innerHTML = `<ul class="rows">${rows.map((r, i) => `
+      <li data-member="${r.id}" class="${r.id === me ? 'me' : ''}"><span class="rank">${i + 1}</span>
+        ${avatar(r.p?.photo ?? team.memberInfo?.[r.id]?.photo, name(r.id))}
+        <div class="meta"><div class="name">${esc(name(r.id))}</div><div class="sub">${r.st.count ?? 0} cartes</div></div>
+        <div class="amt">${eur(r.st.total ?? 0)}${r.st.delta30 ? `<small class="${r.st.delta30 >= 0 ? 'up' : 'down'}">${eur(r.st.delta30, true)} sur 30 j</small>` : ''}</div>
+      </li>`).join('')}</ul>`;
+    box.onclick = (e) => { const li = e.target.closest('[data-member]'); if (li) openProfile(li.dataset.member, 'team'); };
+    return;
+  }
+  if (teamState.tab === 'who') {
+    box.innerHTML = `<div class="tools"><input id="who-q" type="search" placeholder="Nom ou numéro de carte" value="${esc(teamState.q)}"></div><ul class="rows" id="who-res"></ul>`;
+    const run = () => {
+      teamState.q = $('#who-q').value;
+      const terms = norm(teamState.q).split(/\s+/).filter(Boolean);
+      const groups = new Map();
+      for (const id of team.members) {
+        for (const c of teamState.cards[id] ?? []) {
+          if (c.list === 'wish') continue;
+          if (terms.length && !terms.every((t) => norm(`${c.name} ${c.set} ${c.number}`).includes(t))) continue;
+          const k = cardKey(c);
+          const g = groups.get(k) ?? { c, who: [] };
+          g.who.push({ id, qty: c.qty || 1 });
+          groups.set(k, g);
+        }
+      }
+      const list = [...groups.values()].sort((a, b) => b.c.value - a.c.value).slice(0, 80);
+      $('#who-res').innerHTML = list.length ? list.map(({ c, who }) => `
+        <li>${c.img ? `<img class="thumb" src="${esc(c.img)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
+          <div class="meta"><div class="name">${esc(c.name)}</div><div class="sub">${esc(c.set)} ${esc(c.number ?? '')}</div>
+          <div class="owners">${who.map((w) => `<b>${w.id === me ? 'toi' : first(w.id)}</b>${w.qty > 1 ? ` ×${w.qty}` : ''}`).join(', ')}</div></div>
+          <div class="amt">${c.value ? eur(c.value) : ''}</div></li>`).join('')
+        : `<li class="empty">${terms.length ? 'Personne dans la team n’a cette carte.' : 'Aucune carte dans la team pour l’instant.'}</li>`;
+    };
+    $('#who-q').oninput = run;
+    run();
+    return;
+  }
+  // Échanges : wishlists croisées
+  const myOwn = new Map(owned().map((c) => [cardKey(c), c]));
+  const myWish = wishes();
+  const forMe = [];
+  const forThem = [];
+  for (const id of team.members) {
+    if (id === me) continue;
+    const theirs = teamState.cards[id] ?? [];
+    const theirOwn = new Map(theirs.filter((c) => c.list !== 'wish').map((c) => [cardKey(c), c]));
+    myWish.forEach((w) => { const c = theirOwn.get(cardKey(w)); if (c) forMe.push({ id, c }); });
+    theirs.filter((c) => c.list === 'wish').forEach((w) => { const c = myOwn.get(cardKey(w)); if (c) forThem.push({ id, c }); });
+  }
+  const row = ({ id, c }, label) => `<li data-member="${id}">${c.img ? `<img class="thumb" src="${esc(c.img)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
+    <div class="meta"><div class="name">${esc(c.name)}</div><div class="sub">${esc(c.set)} ${esc(c.number ?? '')}</div><div class="owners">${label} <b>${first(id)}</b></div></div>
+    <div class="amt">${unitEur(c) || c.value ? eur(c.value ?? unitEur(c)) : ''}</div></li>`;
+  box.innerHTML = `
+    <div class="panel"><h2>Ta wishlist, chez eux</h2><ul class="rows">${forMe.length ? forMe.map((m) => row(m, 'chez')).join('') : '<li class="empty">Personne n’a encore une carte de ta wishlist.</li>'}</ul></div>
+    <div class="panel"><h2>Leur wishlist, chez toi</h2><ul class="rows">${forThem.length ? forThem.map((m) => row(m, 'recherchée par')).join('') : '<li class="empty">Tu n’as aucune carte de leurs wishlists.</li>'}</ul></div>`;
+  box.onclick = (e) => { const li = e.target.closest('[data-member]'); if (li) openProfile(li.dataset.member, 'team'); };
+}
+
+async function createTeamFlow() {
+  const name = prompt('Nom de la team ?', 'Les collectionneurs');
+  if (name == null) return;
+  try {
+    const t = await social.createTeam(sync.user, name, teamState.teams ?? []);
+    teamState.sel = t.id;
+    toast('Team créée : invite tes amis');
+    renderTeam(true);
+  } catch (e) { toast(`Impossible : ${e.code ?? e.message}`); }
+}
+
+// ---------- Liens : #/c/{uid} (classeur partagé), #/join/{team}/{code}/{nom} (invitation) ----------
+let pendingJoin = null;
+function route() {
+  const parts = location.hash.replace(/^#\/?/, '').split('/');
+  if (parts[0] === 'c' && parts[1]) { openProfile(parts[1], 'link'); return; }
+  if (parts[0] === 'join' && parts[1] && parts[2]) {
+    pendingJoin = { id: parts[1], code: parts[2], name: decodeURIComponent(parts[3] ?? 'la team') };
+    history_replace();
+    openJoinSheet();
+  }
+}
+function history_replace() { window.history.replaceState(null, '', location.pathname); }
+
+function openJoinSheet() {
+  const j = pendingJoin;
+  if (!j) return;
+  $('#sheet-body').innerHTML = `
+    <div class="sheet-inner account-sheet"><div class="grabber"></div><div class="vault" aria-hidden="true"></div>
+      <h2>Rejoindre « ${esc(j.name)} »</h2>
+      <p class="hint">Les membres verront ton classeur et ta wishlist, avec les cotes. Tes prix payés restent privés.</p>
+      ${sync.user ? '<button class="btn foil wide" data-act="join">Rejoindre la team</button>' : `<button class="btn google wide" data-act="google">${G_LOGO}Continuer avec Google</button>`}
+      <button class="btn ghost wide" data-act="no">Pas maintenant</button></div>`;
+  const sheet = $('#sheet');
+  sheet.onclick = async (e) => {
+    if (e.target === sheet) return sheet.close();
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'no') { pendingJoin = null; sheet.close(); }
+    if (act === 'google') { sheet.close(); await doSignIn(); }
+    if (act === 'join') { sheet.close(); await doJoin(); }
+  };
+  if (!sheet.open) sheet.showModal();
+}
+
+async function doJoin() {
+  const j = pendingJoin;
+  if (!j || !sync.user) return;
+  pendingJoin = null;
+  try {
+    const teams = await loadTeams(true);
+    await social.joinTeam(sync.user, j.id, j.code, teams);
+    teamState.sel = j.id;
+    toast(`Bienvenue dans « ${j.name} »`);
+    showView('team');
+    renderTeam(true);
+  } catch (e) {
+    toast(e.code === 'permission-denied' ? 'Ce lien d’invitation n’est plus valable' : `Impossible : ${e.code ?? e.message}`);
+  }
+}
+
+function onAccountState({ user, state }) {
+  if (user && pendingJoin && state === 'ok') openJoinSheet();
+  if (!user) { teamState.teams = null; teamState.members = {}; teamState.cards = {}; }
+}
+
 // ---------- Navigation et événements ----------
 function showView(v, { focus = true } = {}) {
   document.querySelectorAll('.view').forEach((el) => el.classList.toggle('active', el.id === `view-${v}`));
   document.querySelectorAll('.dock button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
   window.scrollTo({ top: 0 });
   if (v === 'add' && focus) setTimeout(() => $('#q').focus({ preventScroll: true }), 0);
+  if (v === 'team') renderTeam();
 }
 document.querySelectorAll('.dock button').forEach((b) => (b.onclick = () => { buzz(6); showView(b.dataset.view); }));
+document.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => showView(b.dataset.go)));
+$('#settings-btn').onclick = () => showView('settings');
+$('#share-btn').onclick = () => openShareSheet();
+$('#prof-back').onclick = () => {
+  if (location.hash.startsWith('#/c/')) window.history.replaceState(null, '', location.pathname);
+  showView(viewState.from === 'team' ? 'team' : 'home');
+};
+window.addEventListener('hashchange', route);
 
 const openByUid = (e) => {
   const el = e.target.closest('[data-uid]');
@@ -1131,7 +1506,9 @@ sync = createSync({
     renderAll();
     if (info?.first) toast(info.added > 0 ? `${info.added} carte${info.added > 1 ? 's' : ''} récupérée${info.added > 1 ? 's' : ''} depuis ton compte` : 'Classeur sauvegardé sur ton compte');
   },
-  onState: renderAccount,
+  onState: (st) => { renderAccount(st); onAccountState(st); },
+  project: (c) => publicCard(c, unitEur(c)),
+  getProfile: () => ({ stats: profileStats() }),
 });
 renderAccount();
 sync.start();
@@ -1150,4 +1527,5 @@ renderAll();
 const last = (await load('lastRefresh')) ?? 0;
 if (collection.length && Date.now() - last > 12 * 3600e3) refreshPrices({ silent: true });
 // Première ouverture : proposer le compte (une seule fois)
-if (!localStorage.getItem('classeur-welcome') && !localStorage.getItem('classeur-sync')) setTimeout(() => openAccountSheet('welcome'), 800);
+if (!location.hash.startsWith('#/') && !localStorage.getItem('classeur-welcome') && !localStorage.getItem('classeur-sync')) setTimeout(() => openAccountSheet('welcome'), 800);
+route();
