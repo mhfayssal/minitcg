@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+  pull_request: # vérifie la génération des catalogues, sans déployer
 
 permissions:
   contents: read
@@ -13,7 +14,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'pages' }}
   cancel-in-progress: false
 
 jobs:
@@ -26,6 +27,8 @@ jobs:
           node-version: 22
       - name: Récupérer les catalogues et les prix
         run: node scripts/build-prices.mjs
+      - name: Résumé
+        run: cat public/data/meta.json
       - uses: actions/upload-pages-artifact@v3
         with:
           path: public
@@ -34,6 +37,7 @@ jobs:
   # quand le déploiement démarre avant que l'artefact soit visible.
   deploy:
     needs: build
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
