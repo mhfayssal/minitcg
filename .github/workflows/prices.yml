@@ -29,6 +29,9 @@ jobs:
         run: node scripts/build-prices.mjs
       - name: Résumé
         run: cat public/data/meta.json
+      - name: Rentabilité
+        run: |
+          node -e "const d=require('./public/data/ev.json');for(const s of d.sets){const f=s.formats.booster||Object.values(s.formats)[0];console.log(s.id.padEnd(9),s.name.slice(0,26).padEnd(26),'EV',s.ev,'|',Object.entries(s.formats).map(([k,v])=>k+' '+v.perPack+'€/'+v.packs+' «'+v.name+'» '+v.price+'€').join(', '),'|',Math.round(100*s.ev/f.perPack)+'%','| 20€+ 1/'+Math.round(1/s.hit['20']),'|',s.chase[0]&&s.chase[0].name+' '+s.chase[0].price+'€')}" || true
       - uses: actions/upload-pages-artifact@v3
         with:
           path: public
