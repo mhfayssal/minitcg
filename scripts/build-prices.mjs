@@ -3,7 +3,7 @@
 import { mkdir, readFile, readdir, writeFile, mkdtemp } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { setValue, packsIn } from './rentabilite.mjs';
+import { setValue, packsIn, boxValue, tpFormatOf, BOX_MODELS } from './rentabilite.mjs';
 import { tmpdir } from 'node:os';
 
 const OUT = new URL('../public/data/', import.meta.url);
@@ -288,6 +288,43 @@ async function buildProfitability(sealedType) {
   }
 }
 
+// Rentabilité des displays TCGplayer (One Piece, Gundam, Dragon Ball Fusion World, Pokémon JP)
+function gameProfitability(key, groups, cards, sealed, usdToEur) {
+  const model = BOX_MODELS[key];
+  const out = [];
+  const bySet = new Map();
+  for (const r of cards) {
+    const pr = r[5] ?? {};
+    const usd = pr.Normal ?? pr.Foil ?? pr.Holofoil ?? Object.values(pr)[0];
+    if (!(usd > 0)) continue;
+    (bySet.get(r[2]) ?? bySet.set(r[2], []).get(r[2])).push({ id: r[0], name: r[1], rarity: r[4], price: usd * usdToEur });
+  }
+  for (const g of groups) {
+    const list = bySet.get(g.name);
+    if (!list || list.length < 30) continue;
+    const formats = {};
+    for (const x of sealed.filter((y) => y.set === g.name)) {
+      const f = tpFormatOf(x.name);
+      const usd = x.prices.Normal ?? Object.values(x.prices)[0];
+      if (!f || !(usd > 0.5)) continue;
+      const packs = f === 'booster' ? 1 : packsIn(x.name, 'Display') === 36 ? model.packs : packsIn(x.name, 'Display');
+      const price = usd * usdToEur;
+      const per = price / packs;
+      if (!formats[f] || per < formats[f].perPack) formats[f] = { name: x.name, price: Math.round(price * 100) / 100, packs, perPack: Math.round(per * 100) / 100 };
+    }
+    const ref = formats.booster?.perPack;
+    if (ref && formats.display && (formats.display.perPack < ref * 0.4 || formats.display.perPack > ref * 3)) delete formats.display;
+    if (!Object.keys(formats).length) continue;
+    const v = boxValue(key, list);
+    if (v.priced < 30 || !v.chase.length) continue;
+    out.push({ id: `${key}-${g.groupId}`, game: key, name: g.name, release: (g.publishedOn ?? '').slice(0, 10), ...v, formats });
+  }
+  out.sort((a, b) => b.release.localeCompare(a.release));
+  const kept = out.slice(0, 16);
+  console.log(`  rentabilité : ${kept.length} sets (${kept.map((x) => x.name.slice(0, 18)).join(', ')})`);
+  return kept;
+}
+
 async function loadCardmarket(meta) {
   try {
     let dir = process.env.TCGDEX_DB;
@@ -368,6 +405,7 @@ async function main() {
   const { results: categories } = await getJson(`${BASE}/categories`);
   // Format commun : [id, nom, set ou catégorie, type, jeu, {normal: prix €}, '', image, '', [moy. 7 j, moy. 30 j]]
   const sealedRows = await buildCardmarketSealed();
+  const otherEv = [];
 
   for (const game of GAMES) {
     const cat = categories.find((c) => game.match.test(c.name) || game.match.test(c.displayName ?? ''));
@@ -394,6 +432,7 @@ async function main() {
       sealedRows.push([`tp-${x.id}`, x.name, x.set, sealedType(x.name), game.key, { normal: Math.round(usd * meta.usdToEur * 100) / 100 }, '', `tp:${x.id}`, '', null]);
     }
     console.log(`  + ${sealed.length} produits scellés`);
+    if (BOX_MODELS[game.key]) otherEv.push(...gameProfitability(game.key, groups, cards, sealed, meta.usdToEur));
     // relevé des raretés et des variantes (pour le calcul de rentabilité)
     const rar = new Map(), tag = new Map();
     for (const c of cards) {
@@ -411,7 +450,7 @@ async function main() {
   }
   await writeFile(new URL('sealed.json', OUT), JSON.stringify({ currency: 'EUR', cards: sealedRows }));
   const ev = await buildProfitability(sealedType);
-  if (ev) await writeFile(new URL('ev.json', OUT), JSON.stringify({ updated: meta.cardmarketUpdated ?? meta.updated, sets: ev }));
+  if (ev || otherEv.length) await writeFile(new URL('ev.json', OUT), JSON.stringify({ updated: meta.cardmarketUpdated ?? meta.updated, sets: [...(ev ?? []), ...otherEv] }));
   meta.games.sealed = { label: 'Scellé', cards: sealedRows.length };
   console.log(`✔ Scellé : ${sealedRows.length} produits au total`);
   await writeFile(new URL('meta.json', OUT), JSON.stringify(meta, null, 2));

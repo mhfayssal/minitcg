@@ -446,3 +446,5 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
 .ev-foot { font-size: 12px; margin: 6px 2px 20px; }
 
 .linkish { display: inline; border: 0; background: none; color: var(--paper); text-decoration: underline; font: inherit; padding: 0; cursor: pointer; }
+.ev-games { margin: 0 0 10px; }
+.ev-games:empty { display: none; }

@@ -2284,8 +2284,18 @@ async function openEv() {
 }
 const evVerdict = (pct) => (pct >= 100 ? ['good', 'Vaut le coup'] : pct >= 70 ? ['mid', 'Correct'] : ['bad', 'À éviter']);
 const oneIn = (p) => (p > 0 ? `1 sur ${Math.max(1, Math.round(1 / p)).toLocaleString('fr-FR')}` : 'quasi jamais');
+const EV_GAMES = { pokemon: 'Pokémon', 'pokemon-jp': 'Pokémon JP', 'one-piece': 'One Piece', gundam: 'Gundam', 'dbs-fw': 'Dragon Ball' };
 function renderEv() {
-  const fmts = Object.keys(EV_FORMATS).filter((f) => evData.sets.some((x) => x.formats[f]));
+  const games = Object.keys(EV_GAMES).filter((g) => evData.sets.some((x) => (x.game ?? 'pokemon') === g));
+  if (!games.includes(prefs.evGame)) prefs.evGame = games[0] ?? 'pokemon';
+  const sets = evData.sets.filter((x) => (x.game ?? 'pokemon') === prefs.evGame);
+  $('#ev-game').innerHTML = games.length > 1 ? games.map((g) => `<button data-g="${g}" class="${g === prefs.evGame ? 'on' : ''}">${EV_GAMES[g]}</button>`).join('') : '';
+  $('#ev-game').onclick = (e) => {
+    const b = e.target.closest('[data-g]');
+    if (!b) return;
+    prefs.evGame = b.dataset.g; evOpen = null; savePrefs(); renderEv();
+  };
+  const fmts = Object.keys(EV_FORMATS).filter((f) => sets.some((x) => x.formats[f]));
   if (!fmts.includes(prefs.evFormat)) prefs.evFormat = fmts[0] ?? 'booster';
   const f = prefs.evFormat;
   $('#ev-format').innerHTML = fmts.map((k) => `<button data-f="${k}" class="${k === f ? 'on' : ''}" role="tab" aria-selected="${k === f}">${EV_FORMATS[k]}</button>`).join('');
@@ -2294,7 +2304,7 @@ function renderEv() {
     if (!b) return;
     prefs.evFormat = b.dataset.f; savePrefs(); renderEv();
   };
-  const rows = evData.sets.filter((x) => x.formats[f]).map((x) => ({ ...x, fm: x.formats[f], pct: Math.round((x.ev / x.formats[f].perPack) * 100) }))
+  const rows = sets.filter((x) => x.formats[f]).map((x) => ({ ...x, fm: x.formats[f], pct: Math.round((x.ev / x.formats[f].perPack) * 100) }))
     .sort((a, b) => b.pct - a.pct);
   const upd = evData.updated ? new Date(evData.updated).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }) : '';
   $('#ev-list').innerHTML = rows.map((x) => {
@@ -2304,14 +2314,14 @@ function renderEv() {
     return `<article class="ev-item ${open ? 'open' : ''}" data-id="${esc(x.id)}">
       <button class="ev-sum" aria-expanded="${open}">
         <span class="ev-name">${esc(x.name)}</span><span class="ev-chip ${cls}">${word}</span>
-        <span class="ev-sub">${eur(x.fm.perPack)} le booster${f === 'booster' ? '' : ` (${esc(EV_FORMATS[f])} à ${eur(x.fm.price)}, ${x.fm.packs} boosters)`} · ${eur(x.ev)} de cartes en moyenne</span>
+        <span class="ev-sub">${eur(x.fm.perPack)} le booster${f === 'booster' ? '' : ` (${esc(EV_FORMATS[f])} à ${eur(x.fm.price)}, ${x.fm.packs} boosters)`} · ${eur(x.ev)} de cartes en moyenne${x.rough ? ' · estimation grossière' : ''}</span>
         <span class="ev-meter"><span class="${cls}" style="width:${Math.min(100, x.pct / 2)}%"></span><i></i></span>
         <span class="ev-facts"><span><b>${x.pct} %</b> rentabilité</span><span>Carte à 20 € et plus : <b>${oneIn(x.hit['20'])}</b></span></span>
         ${big ? `<span class="ev-sub">Le gros lot : ${esc(big.name)}, ${eur(big.price)}</span>` : ''}
       </button>
       ${open ? evDetail(x) : ''}
     </article>`;
-  }).join('') + `<p class="hint ev-foot">Cotes Cardmarket${upd ? ` du ${upd}` : ''}. Les taux de tirage ne sont pas publiés par Pokémon : ce sont des estimations faites sur des milliers d’ouvertures, donc des moyennes. La valeur des cartes est celle de la revente : revendre des communes demande du temps.</p>`;
+  }).join('') + `<p class="hint ev-foot">${prefs.evGame === 'pokemon' ? `Cotes Cardmarket${upd ? ` du ${upd}` : ''}` : 'Cotes TCGplayer converties en euros, version anglaise'}. Les taux de tirage ne sont pas publiés par Pokémon : ce sont des estimations faites sur des milliers d’ouvertures, donc des moyennes. La valeur des cartes est celle de la revente : revendre des communes demande du temps.</p>`;
 }
 function evDetail(x) {
   return `<div class="ev-detail">
@@ -2328,9 +2338,11 @@ $('#ev-list').onclick = async (e) => {
   if (card) {
     // ouvre la fiche d'ajout (classeur ou wishlist) de la carte française
     try {
-      const idx = await loadIndex('pokemon-fr');
-      const row = catalogOf(idx)?.byRef.get(card.dataset.card);
-      if (row) return addFromResult(rowFromIndex('pokemon-fr', row));
+      const src = (prefs.evGame ?? 'pokemon') === 'pokemon' ? 'pokemon-fr' : prefs.evGame;
+      const idx = await loadIndex(src);
+      const ref = src === 'pokemon-fr' ? card.dataset.card : Number(card.dataset.card);
+      const row = catalogOf(idx)?.byRef.get(ref);
+      if (row) return addFromResult(rowFromIndex(src, row));
     } catch {}
     return toast('Carte introuvable dans le catalogue');
   }
