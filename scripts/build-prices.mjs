@@ -231,7 +231,7 @@ export function formatOf(name) {
 // ---------- Rentabilité des extensions Écarlate et Violet / Méga-Évolution ----------
 const EV_SERIES = /^(Scarlet & Violet|Mega Evolution)$/;
 // Extensions spéciales dont la composition des boosters et les taux de tirage ne sont pas connus
-const EV_SKIP = new Set(['30th']);
+const EV_SKIP = new Set();
 async function buildProfitability(sealedType) {
   if (!cmGuide || !cmInfo || !cmSealed.length) return null;
   try {
@@ -240,11 +240,14 @@ async function buildProfitability(sealedType) {
     const bySet = new Map();
     for (const [id, c] of cmInfo.cards) {
       const set = cmInfo.sets.get(c.set);
-      if (!set || !EV_SERIES.test(set.serie) || EV_SKIP.has(c.set) || !c.cm) continue;
+      // les rééditions Classic Collection sont tirées dans les boosters 30 ans
+      const setKey = c.set === '30th-c' ? '30th' : c.set;
+      const rarity = c.set === '30th-c' ? 'Classic Collection' : c.rarity;
+      if (!set || !EV_SERIES.test(set.serie) || EV_SKIP.has(setKey) || !c.cm) continue;
       const g = cmGuide.get(c.cm);
       const normal = g?.trend || g?.avg || 0;
       const holo = g?.['trend-holo'] || g?.['avg-holo'] || 0;
-      (bySet.get(c.set) ?? bySet.set(c.set, []).get(c.set)).push({ id, name: c.name, nameFr: c.nameFr, rarity: c.rarity, normal, holo, exp: expOf.get(c.cm) });
+      (bySet.get(setKey) ?? bySet.set(setKey, []).get(setKey)).push({ id, name: c.name, nameFr: c.nameFr, rarity, normal, holo, exp: c.set === '30th-c' ? null : expOf.get(c.cm) });
     }
     const out = [];
     for (const [setId, cards] of bySet) {
