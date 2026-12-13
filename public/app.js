@@ -908,7 +908,7 @@ async function renderBinderDetail(b) {
   const missVal = b.kind === 'master' ? slots.filter((s) => !s.card).reduce((a, s) => a + rowPrice(b.source, s.row), 0) : 0;
   box.innerHTML = `
     <div class="set-head bdr-head" style="--cover:${esc(b.color || BINDER_COLORS[3])}">
-      <div class="bdr-top"><button class="back-link" data-bback="1">← Classeurs</button><button class="back-link" data-bedit="1">Modifier</button></div>
+      <div class="bdr-top"><button class="back-link" data-bback="1">← Classeurs</button><span><button class="back-link" data-bshare="1">Partager</button><button class="back-link" data-bedit="1">Modifier</button></span></div>
       <h2>${esc(b.name)}</h2>
       <span class="hint">${esc(binderSubtitle(b))} · pages ${esc(b.grid || '3×3')}</span>
       ${st.total ? `<div class="progress ${done ? 'done' : ''}"><i style="width:${Math.max(2, Math.round(st.pct * 100))}%"></i></div>` : ''}
@@ -924,6 +924,155 @@ async function renderBinderDetail(b) {
       <button data-bf="missing" class="${binderUI.filter === 'missing' ? 'on' : ''}">Manquants</button></div>` : '<p class="hint">Touche une pochette vide pour y ranger une carte.</p>'}
     ${b.kind === 'dex' && !b.gen && !flat ? `<div class="chips gen-jump">${GEN_LABELS.map((g, i) => `<button data-gen="${i + 1}">${i + 1}</button>`).join('')}</div>` : ''}
     ${pagesHTML}`;
+}
+
+
+// --- Partager un classeur en image (page au choix) ---
+function binderPages(b, slots, per) {
+  const groups = [];
+  if (b.kind === 'dex' && !b.gen) {
+    for (const s of slots) {
+      if (!groups.length || groups.at(-1).gen !== s.gen) groups.push({ gen: s.gen, items: [] });
+      groups.at(-1).items.push(s);
+    }
+  } else groups.push({ items: slots });
+  const pages = [];
+  for (const g of groups) for (let i = 0; i < g.items.length; i += per) pages.push({ gen: g.gen, items: g.items.slice(i, i + per) });
+  return pages;
+}
+const imgCache = new Map();
+function loadImg(src) {
+  if (!src) return Promise.resolve(null);
+  if (!imgCache.has(src)) {
+    imgCache.set(src, new Promise((res) => {
+      const im = new Image();
+      if (!src.startsWith('data:') && !src.startsWith('blob:')) im.crossOrigin = 'anonymous';
+      im.onload = () => res(im);
+      im.onerror = () => res(null); // pas d'en-tête CORS : la carte sera dessinée sans image
+      im.src = src;
+    }));
+  }
+  return imgCache.get(src);
+}
+function wrapText(ctx, text, x, y, maxW, lineH, maxLines) {
+  const words = String(text).split(/\s+/);
+  let line = '', n = 0;
+  for (let i = 0; i < words.length; i++) {
+    const t = line ? `${line} ${words[i]}` : words[i];
+    if (ctx.measureText(t).width > maxW && line) {
+      if (++n >= maxLines) { ctx.fillText(`${line}…`, x, y); return; }
+      ctx.fillText(line, x, y); y += lineH; line = words[i];
+    } else line = t;
+  }
+  ctx.fillText(line, x, y);
+}
+async function drawBinderImage(b, slots, pageIdx) {
+  const [cols, rowsN] = GRIDS[b.grid] ?? GRIDS['3×3'];
+  const pages = binderPages(b, slots, cols * rowsN);
+  const page = pages[pageIdx] ?? pages[0] ?? { items: [] };
+  const dex = b.kind === 'free' ? null : await loadDex();
+  const st = binderStats(b, slots);
+  const W = 1080, H = 1350, F = '"Bricolage Grotesque", system-ui, sans-serif';
+  await Promise.all(['800 60px', '600 32px', '500 28px'].map((f) => document.fonts?.load(`${f} "Bricolage Grotesque"`).catch(() => {})));
+  const can = document.createElement('canvas'); can.width = W; can.height = H;
+  const ctx = can.getContext('2d');
+  // fond
+  ctx.fillStyle = '#17152a'; ctx.fillRect(0, 0, W, H);
+  const glow = ctx.createRadialGradient(W / 2, -120, 40, W / 2, -120, 900);
+  glow.addColorStop(0, '#2d2858'); glow.addColorStop(1, 'rgba(23,21,42,0)');
+  ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
+  const cover = b.color || BINDER_COLORS[3];
+  // en-tête : tranche du classeur + titre
+  ctx.fillStyle = cover; ctx.beginPath(); ctx.roundRect(60, 64, 16, 150, 8); ctx.fill();
+  ctx.fillStyle = '#efeaf8'; ctx.font = `800 60px ${F}`; ctx.textBaseline = 'alphabetic';
+  wrapText(ctx, b.name, 104, 122, W - 164, 64, 1);
+  ctx.fillStyle = '#9d97b8'; ctx.font = `500 30px ${F}`;
+  ctx.fillText(`${binderSubtitle(b)}${pages.length > 1 ? ` · page ${pageIdx + 1} sur ${pages.length}` : ''}`, 104, 170, W - 164);
+  // progression
+  const barY = 196;
+  if (st.total) {
+    ctx.fillStyle = '#2b2747'; ctx.beginPath(); ctx.roundRect(104, barY, W - 164, 16, 8); ctx.fill();
+    const g = ctx.createLinearGradient(104, 0, W - 60, 0);
+    [['0', '#8ee8dc'], ['.4', '#b9a2ff'], ['.68', '#ffbfdc'], ['1', '#ffe6a3']].forEach(([o, c]) => g.addColorStop(Number(o), c));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(104, barY, Math.max(16, (W - 164) * st.pct), 16, 8); ctx.fill();
+  }
+  ctx.fillStyle = '#efeaf8'; ctx.font = `600 34px ${F}`;
+  ctx.fillText(st.total ? `${st.have} / ${st.total} · ${Math.round(st.pct * 100)} %` : `${st.have} carte${st.have > 1 ? 's' : ''}`, 104, barY + 64);
+  ctx.textAlign = 'right'; ctx.fillText(eur(st.value), W - 60, barY + 64); ctx.textAlign = 'left';
+  // la page du classeur
+  const top = barY + 100, bottom = H - 90, pad = 26, gap = cols > 3 ? 14 : 18;
+  const areaW = W - 120 - pad * 2, areaH = bottom - top - pad * 2;
+  const cw = Math.min((areaW - gap * (cols - 1)) / cols, ((areaH - gap * (rowsN - 1)) / rowsN) * 63 / 88);
+  const ch = cw * 88 / 63;
+  const gridW = cols * cw + (cols - 1) * gap, gridH = rowsN * ch + (rowsN - 1) * gap;
+  const px = (W - gridW) / 2 - pad, py = top;
+  ctx.fillStyle = '#211e38'; ctx.beginPath(); ctx.roundRect(px, py, gridW + pad * 2, gridH + pad * 2, 28); ctx.fill();
+  ctx.strokeStyle = 'rgba(239,234,248,.09)'; ctx.lineWidth = 2; ctx.stroke();
+  const imgs = await Promise.all(page.items.map((s) => loadImg(s.card?.img || (s.species ? sprite(s.species.id) : s.row ? rowFromIndex(b.source, s.row).img : ''))));
+  for (let i = 0; i < cols * rowsN; i++) {
+    const s = page.items[i];
+    const x = px + pad + (i % cols) * (cw + gap), y = py + pad + Math.floor(i / cols) * (ch + gap);
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(x, y, cw, ch, cw * 0.06); ctx.clip();
+    ctx.fillStyle = '#17152a'; ctx.fillRect(x, y, cw, ch);
+    const im = imgs[i];
+    if (s?.card) {
+      if (im) { const k = Math.max(cw / im.width, ch / im.height); ctx.drawImage(im, x + (cw - im.width * k) / 2, y + (ch - im.height * k) / 2, im.width * k, im.height * k); }
+      else { ctx.fillStyle = '#2b2747'; ctx.fillRect(x, y, cw, ch); ctx.fillStyle = '#efeaf8'; ctx.font = `600 ${Math.round(cw * 0.1)}px ${F}`; ctx.textAlign = 'center'; wrapText(ctx, s.card.name, x + cw / 2, y + ch / 2, cw * 0.85, cw * 0.12, 3); ctx.textAlign = 'left'; }
+    } else if (s?.species) {
+      if (im) { ctx.globalAlpha = 0.16; ctx.filter = 'brightness(0) invert(1)'; ctx.imageSmoothingEnabled = false; const sz = cw * 0.8; ctx.drawImage(im, x + (cw - sz) / 2, y + ch * 0.12, sz, sz); ctx.filter = 'none'; ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; }
+      ctx.textAlign = 'center'; ctx.fillStyle = '#9d97b8';
+      ctx.font = `800 ${Math.round(cw * 0.12)}px ${F}`; ctx.fillText(dexNo(s.species.id), x + cw / 2, y + ch * 0.74);
+      ctx.font = `500 ${Math.round(cw * 0.09)}px ${F}`; wrapText(ctx, dex.label(s.species, b.lang === 'all' ? 'FR' : b.lang), x + cw / 2, y + ch * 0.86, cw * 0.88, cw * 0.1, 2);
+      ctx.textAlign = 'left';
+    } else if (s?.row) {
+      if (im) { ctx.globalAlpha = 0.25; ctx.filter = 'grayscale(1)'; const k = Math.max(cw / im.width, ch / im.height); ctx.drawImage(im, x + (cw - im.width * k) / 2, y + (ch - im.height * k) / 2, im.width * k, im.height * k); ctx.filter = 'none'; ctx.globalAlpha = 1; }
+      ctx.textAlign = 'center'; ctx.fillStyle = '#efeaf8'; ctx.font = `800 ${Math.round(cw * 0.13)}px ${F}`;
+      ctx.fillText(String(s.row[3]).split('/')[0], x + cw / 2, y + ch / 2); ctx.textAlign = 'left';
+    } else {
+      ctx.setLineDash([10, 8]); ctx.strokeStyle = 'rgba(239,234,248,.16)'; ctx.lineWidth = 3; ctx.strokeRect(x + 2, y + 2, cw - 4, ch - 4); ctx.setLineDash([]);
+    }
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(255,255,255,.06)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(x, y, cw, ch, cw * 0.06); ctx.stroke();
+  }
+  // pied
+  ctx.fillStyle = '#9d97b8'; ctx.font = `500 26px ${F}`; ctx.textAlign = 'center';
+  ctx.fillText(page.gen ? `Génération ${page.gen} · ${GEN_LABELS[page.gen - 1]} · fait avec Classeur` : 'Fait avec Classeur', W / 2, H - 40);
+  return new Promise((res) => can.toBlob(res, 'image/png'));
+}
+async function openBinderShare(b, slots) {
+  const [cols, rowsN] = GRIDS[b.grid] ?? GRIDS['3×3'];
+  const pages = binderPages(b, slots, cols * rowsN);
+  // par défaut : la page la plus remplie
+  let cur = pages.reduce((best, p, i) => (p.items.filter((s) => s.card).length > pages[best].items.filter((s) => s.card).length ? i : best), 0);
+  let blob = null, url = null;
+  const sheet = $('#sheet');
+  const draw = async () => {
+    $('#share-prev').classList.add('loading');
+    $('#share-page').textContent = pages.length > 1 ? `Page ${cur + 1} sur ${pages.length}` : '';
+    blob = await drawBinderImage(b, slots, cur);
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(blob);
+    $('#share-prev').src = url;
+    $('#share-prev').classList.remove('loading');
+  };
+  $('#sheet-body').innerHTML = `<div class="sheet-inner bdr-share"><div class="grabber"></div>
+    <h2>Partager ce classeur</h2>
+    <img id="share-prev" class="share-prev loading" alt="Aperçu de l’image partagée">
+    ${pages.length > 1 ? `<div class="share-nav"><button class="icon-btn" data-nav="-1" aria-label="Page précédente">‹</button><span id="share-page"></span><button class="icon-btn" data-nav="1" aria-label="Page suivante">›</button></div>` : '<span id="share-page" hidden></span>'}
+    <div class="sheet-actions"><button class="btn foil wide" data-act="send">Partager l’image</button></div></div>`;
+  sheet.onclick = async (e) => {
+    if (e.target === sheet) return sheet.close();
+    const n = e.target.closest('[data-nav]');
+    if (n) { cur = (cur + Number(n.dataset.nav) + pages.length) % pages.length; return draw(); }
+    if (e.target.closest('[data-act=send]') && blob) {
+      const name = `${b.name.replace(/[^\p{L}\p{N} _.-]/gu, '').trim() || 'classeur'} - page ${cur + 1}.png`;
+      await deliverFile(blob, name);
+    }
+  };
+  sheet.addEventListener('close', () => { if (url) URL.revokeObjectURL(url); }, { once: true });
+  sheet.showModal();
+  draw();
 }
 
 // --- Création / modification ---
@@ -2798,6 +2947,7 @@ $('#binder').onclick = (e) => {
     if (e.target.closest('[data-newbinder]')) return openBinderForm();
     if (e.target.closest('[data-bback]')) { binderUI.open = null; binderUI.filter = 'all'; return renderBinders(); }
     if (e.target.closest('[data-bedit]')) return openBinderForm($('#binder')._b);
+    if (e.target.closest('[data-bshare]')) return openBinderShare($('#binder')._b, $('#binder')._slots);
     const bb = e.target.closest('[data-binder]');
     if (bb) { binderUI.open = bb.dataset.binder; binderUI.filter = 'all'; window.scrollTo({ top: 0 }); return renderBinders(); }
     const bf = e.target.closest('[data-bf]');

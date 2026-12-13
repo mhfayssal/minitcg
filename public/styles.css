@@ -548,3 +548,9 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
 .alert-x { width: 30px; height: 30px; font-size: 13px; flex: none; color: var(--muted); }
 .alerts-settings .switch { padding: 8px 0; }
 .alerts-settings .chips { padding: 0 0 6px; }
+
+/* ---------- Partage d'un classeur ---------- */
+.bdr-top span { display: flex; gap: 14px; }
+.share-prev { display: block; width: 100%; aspect-ratio: 4/5; border-radius: 14px; margin: 10px 0; background: var(--sleeve-2); transition: opacity .2s; }
+.share-prev.loading { opacity: .4; }
+.share-nav { display: flex; align-items: center; justify-content: center; gap: 18px; color: var(--muted); }
