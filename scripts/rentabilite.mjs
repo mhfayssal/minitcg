@@ -150,6 +150,7 @@ export const BOX_MODELS = {
     { key: 'manga', label: 'Manga rare', perBox: 0.04, test: has(/\(Manga\)/i) },
     { key: 'sp', label: 'SP', perBox: 0.17, test: has(/\(SP\)/) },
     { key: 'tr', label: 'Treasure rare', perBox: 0.08, test: rar('TR') },
+    { key: 'super', label: 'Super alt art / dorée', perBox: 0.08, test: has(/super (leader )?alternate art|\(gold\)|red super/i) },
     { key: 'secaa', label: 'Secrète alt art', perBox: 0.1, test: (c) => c.rarity === 'SEC' && /\((Alternate Art|Parallel)\)/i.test(c.name) },
     { key: 'sec', label: 'Secrète', perBox: 0.6, test: rar('SEC') },
     { key: 'aa', label: 'Alt art', perBox: 1.5, test: has(/\((Alternate Art|Parallel|Full Art)\)/i) },
@@ -170,7 +171,7 @@ export const BOX_MODELS = {
     { key: 'c', label: 'Commune', perBox: 168, test: rar('Common') },
   ] },
   'dbs-fw': { packs: 24, groups: [
-    { key: 'god', label: 'Secrète ** (or)', perBox: 0.08, test: (c) => c.rarity === 'SCR' && /\((Gold|Super Alternate Art)\)/i.test(c.name) },
+    { key: 'god', label: 'Super alt art / dorée', perBox: 0.08, test: has(/super alternate art|\(gold\)/i) },
     { key: 'scr', label: 'Secrète', perBox: 0.8, test: rar('SCR') },
     { key: 'aa', label: 'Alt art', perBox: 2, test: has(/\(Alternate Art\)/i) },
     { key: 'sr', label: 'Super rare', perBox: 6, test: rar('SR') },
@@ -182,7 +183,7 @@ export const BOX_MODELS = {
   'pokemon-jp': { packs: 30, groups: [
     { key: 'mur', label: 'Mega ultra rare', perBox: 0.05, test: rar('Mega Ultra Rare', 'Mega Hyper Rare') },
     { key: 'ur', label: 'Ultra rare (dorée)', perBox: 0.15, test: rar('Ultra Rare', 'Hyper Rare') },
-    { key: 'sar', label: 'Special art rare', perBox: 1.5, test: rar('Special Art Rare') },
+    { key: 'sar', label: 'Special art rare', perBox: 1, test: rar('Special Art Rare') },
     { key: 'sr', label: 'Super rare', perBox: 1, test: rar('Super Rare') },
     { key: 'ar', label: 'Art rare', perBox: 2, test: rar('Art Rare') },
     { key: 'mirror', label: 'Reverse (mirror)', perBox: 30, test: has(/\((Mirror|.*Ball Pattern)/i) },
