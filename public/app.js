@@ -78,7 +78,19 @@ let sync = null;
 const persist = () => save('collection', collection).then(() => sync?.schedule());
 const savePrefs = () => save('prefs', prefs);
 
-const owned = () => collection.filter((c) => c.list !== 'wish');
+const owned = () => collection.filter((c) => c.list !== 'wish' && c.list !== 'sold');
+const solds = () => collection.filter((c) => c.list === 'sold');
+// ---------- Ventes ----------
+const PLATFORMS = ['Cardmarket', 'Vinted', 'eBay', 'Leboncoin', 'Main propre', 'Échange', 'Autre'];
+const saleNet = (c) => (c.sale ? (c.sale.price ?? 0) * (c.qty || 1) - (c.sale.fees ?? 0) : 0);
+const saleProfit = (c) => (c.sale && typeof c.buyPrice === 'number' ? saleNet(c) - c.buyPrice * (c.qty || 1) : null);
+const fmtDate = (t) => new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+function salesSummary() {
+  const s = solds();
+  const net = s.reduce((a, c) => a + saleNet(c), 0);
+  const withBuy = s.filter((c) => saleProfit(c) != null);
+  return { n: s.reduce((a, c) => a + (c.qty || 1), 0), net, profit: withBuy.reduce((a, c) => a + saleProfit(c), 0), known: withBuy.length };
+}
 const wishes = () => collection.filter((c) => c.list === 'wish');
 
 function toast(msg) {
@@ -292,6 +304,12 @@ function renderHome() {
   $('#f-cards').textContent = qty;
   $('#f-paid').textContent = withBuy.length ? eur(paid) : '—';
   $('#f-gain').innerHTML = withBuy.length ? `<span class="${gain >= 0 ? 'up' : 'down'}">${eur(gain, true)}</span>` : '—';
+  const sales = salesSummary();
+  $('#sold-fact').classList.toggle('hidden', !sales.n);
+  if (sales.n) {
+    $('#sold-fact').innerHTML = `<span>${sales.n} vente${sales.n > 1 ? 's' : ''} · ${eur(sales.net)} encaissés</span>
+      ${sales.known ? `<b class="${sales.profit >= 0 ? 'up' : 'down'}">${eur(sales.profit, true)} réalisés</b>` : ''}`;
+  }
 
   const byGame = GAMES.map((g) => ({ g, v: mine.filter((c) => (c.game || 'Autre') === g).reduce((s, c) => s + lineEur(c), 0), n: mine.filter((c) => (c.game || 'Autre') === g).length }))
     .filter((x) => x.n);
@@ -424,6 +442,7 @@ function bindScrub() {
 // ---------- Classeur ----------
 function renderBinder() {
   if (prefs.binderMode === 'sets') return renderSets();
+  if (prefs.binderMode === 'sold') return renderSold();
   const mine = owned();
   const games = ['Tous', ...GAMES.filter((g) => mine.some((c) => (c.game || 'Autre') === g)), ...(mine.some(isGraded) ? ['Gradées'] : [])];
   if (!games.includes(gameFilter)) gameFilter = 'Tous';
@@ -562,6 +581,51 @@ async function renderSets() {
       <span class="amt">${eur(x.value)}${x.total ? `<small>${done ? 'complète' : `${Math.round(x.pct * 100)} %`}</small>` : ''}</span>
     </button>`;
   }).join('') : '<p class="empty">Aucune collection ne correspond.</p>';
+}
+
+function renderSold() {
+  const binder = $('#binder');
+  binder.classList.remove('list');
+  $('#layout-toggle').classList.add('hidden');
+  const sortSel = $('#sort');
+  if (sortSel.dataset.mode !== 'sold') {
+    sortSel.dataset.mode = 'sold';
+    sortSel.innerHTML = '<option value="recent">Vente récente</option><option value="profit">Meilleur bénéfice</option><option value="net">Prix de vente</option><option value="name">Nom</option>';
+  }
+  const all = solds();
+  const games = ['Tous', ...GAMES.filter((g) => all.some((c) => (c.game || 'Autre') === g))];
+  if (!games.includes(gameFilter)) gameFilter = 'Tous';
+  $('#filters').innerHTML = games.length > 2 ? games.map((g) => `<button data-g="${esc(g)}" class="${g === gameFilter ? 'on' : ''}">${esc(g)}</button>`).join('') : '';
+  if (!all.length) {
+    binder.innerHTML = '<p class="empty">Aucune vente pour l’instant. Dans la fiche d’une carte du classeur, le bouton « Vendre » l’enregistre ici avec ton bénéfice.</p>';
+    return;
+  }
+  const q = norm($('#filter-text').value).split(/\s+/).filter(Boolean);
+  const items = all.filter((c) => (gameFilter === 'Tous' || (c.game || 'Autre') === gameFilter)
+    && q.every((t) => norm(`${c.name} ${c.set} ${c.number} ${c.sale?.where ?? ''}`).includes(t)));
+  const by = {
+    recent: (a, b) => b.sale.date - a.sale.date,
+    profit: (a, b) => (saleProfit(b) ?? -1e9) - (saleProfit(a) ?? -1e9),
+    net: (a, b) => saleNet(b) - saleNet(a),
+    name: (a, b) => a.name.localeCompare(b.name),
+  }[sortSel.value] ?? ((a, b) => b.sale.date - a.sale.date);
+  items.sort(by);
+  const sum = salesSummary();
+  binder.innerHTML = `
+    <div class="set-stats sold-stats">
+      <div><span>${sum.n}</span><small>vendue${sum.n > 1 ? 's' : ''}</small></div>
+      <div><span>${eur(sum.net)}</span><small>encaissé</small></div>
+      <div><span class="${sum.profit >= 0 ? 'up' : 'down'}">${sum.known ? eur(sum.profit, true) : '—'}</span><small>bénéfice réalisé</small></div>
+    </div>
+    <div class="binder-page"><ul class="rows">${items.map((c) => {
+      const p = saleProfit(c);
+      return `<li data-uid="${c.uid}">
+        ${c.img ? `<img class="thumb" src="${esc(c.img)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
+        <div class="meta"><div class="name">${esc(c.name)}${c.qty > 1 ? ` <span class="hint">×${c.qty}</span>` : ''}</div>
+        <div class="sub">${fmtDate(c.sale.date)}${c.sale.where ? ` · ${esc(c.sale.where)}` : ''}${isGraded(c) ? ` · <b class="grade-chip">${esc(gradeText(c))}</b>` : ''}</div></div>
+        <div class="amt">${eur(saleNet(c))}${p != null ? `<small class="${p >= 0 ? 'up' : 'down'}">${eur(p, true)}</small>` : ''}</div>
+      </li>`;
+    }).join('') || '<li class="empty">Aucune vente ne correspond.</li>'}</ul></div>`;
 }
 
 function renderSetDetail(set) {
@@ -715,6 +779,7 @@ function gradedLinks(c) {
 }
 
 function openSheet(c) {
+  if (c.list === 'sold') return openSoldSheet(c);
   const wish = c.list === 'wish';
   const value = unitEur(c);
   const gain = gainOf(c);
@@ -743,6 +808,7 @@ function openSheet(c) {
         ${wish ? '<button class="btn foil" data-act="got">Je l\'ai eue</button>' : ''}
         <button class="btn ghost" data-act="edit">Modifier</button>
         ${!wish ? '<button class="btn ghost" data-act="more">+1 exemplaire</button>' : ''}
+        ${!wish ? '<button class="btn ghost" data-act="sell">Vendre</button>' : ''}
       </div>
       <div class="links">${marketLink(c)}${gradedLinks(c)}</div>
     </div>`;
@@ -755,6 +821,7 @@ function openSheet(c) {
     if (e.target === sheet) return sheet.close();
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (act === 'edit') { sheet.close(); openForm({ card: c, isNew: false }); }
+    if (act === 'sell') { sheet.close(); openSaleForm(c); }
     if (act === 'more') { c.qty = (c.qty || 1) + 1; buzz(); await persist(); await snapshot(); renderAll(); openSheet(c); toast(`${c.qty} exemplaires`); }
     if (act === 'got') {
       sheet.close();
@@ -767,6 +834,107 @@ function openSheet(c) {
     }
   };
   if (!sheet.open) sheet.showModal();
+}
+
+function openSoldSheet(c) {
+  const net = saleNet(c);
+  const profit = saleProfit(c);
+  const q = c.qty || 1;
+  $('#sheet-body').innerHTML = `
+    <div class="sheet-inner">
+      <div class="grabber"></div>
+      ${cardEl(c, { cls: 'big-card sold-card' })}
+      <div class="sheet-title">
+        <h2>${esc(c.name)}</h2>
+        <p>${esc(c.set)}${c.number ? ` · n° ${esc(c.number)}` : ''} · ${esc(c.lang)}${isGraded(c) ? ` · <b class="grade-chip">${esc(gradeText(c))}</b>` : ''}</p>
+        <p class="sold-line">Vendue le ${fmtDate(c.sale.date)}${c.sale.where ? ` sur ${esc(c.sale.where)}` : ''}${q > 1 ? ` · ${q} exemplaires` : ''}</p>
+      </div>
+      <div class="stat-row">
+        <div><span>${eur(net)}</span><small>encaissé${c.sale.fees ? `, frais déduits (${eur(c.sale.fees)})` : ''}</small></div>
+        <div><span>${typeof c.buyPrice === 'number' ? eur(c.buyPrice * q) : '—'}</span><small>payé</small></div>
+        <div><span class="${profit == null ? '' : profit >= 0 ? 'up' : 'down'}">${profit == null ? '—' : eur(profit, true)}</span><small>bénéfice</small></div>
+      </div>
+      ${profit == null ? '<p class="hint graded-note">Indique le prix payé avec « Modifier la vente » pour connaître ton bénéfice.</p>' : ''}
+      ${unitEur(c) ? `<p class="hint graded-note">Cote actuelle : ${eur(unitEur(c) * q)}${net ? `, ${unitEur(c) * q > net ? 'au-dessus' : 'en dessous'} de ton prix de vente.` : '.'}</p>` : ''}
+      <div class="sheet-actions">
+        <button class="btn ghost" data-act="edit-sale">Modifier la vente</button>
+        <button class="btn ghost" data-act="unsell">Annuler la vente</button>
+      </div>
+    </div>`;
+  const sheet = $('#sheet');
+  sheet.onclick = async (e) => {
+    if (e.target === sheet) return sheet.close();
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'edit-sale') { sheet.close(); openSaleForm(c); }
+    if (act === 'unsell') {
+      if (!confirm(`Remettre « ${c.name} » dans le classeur ?`)) return;
+      sheet.close();
+      c.list = undefined;
+      delete c.sale;
+      c.updatedAt = Date.now();
+      await persist(); await snapshot(); renderAll();
+      toast('Remise dans le classeur');
+    }
+  };
+  if (!sheet.open) sheet.showModal();
+}
+
+// Vente : toute la carte, ou une partie des exemplaires (la carte est alors dédoublée)
+function openSaleForm(card) {
+  const editing = card.list === 'sold';
+  const max = card.qty || 1;
+  const s = card.sale ?? {};
+  const suggest = s.price ?? (unitEur(card) ? Math.round(unitEur(card) * 100) / 100 : null);
+  const day = new Date(s.date ?? Date.now());
+  const iso = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
+  $('#dlg-body').innerHTML = `
+    <div class="form-head">${cardEl(card)}
+      <div><h2 tabindex="-1" autofocus>${editing ? 'Modifier la vente' : 'Vendre'} ${esc(card.name)}</h2><p class="hint">${unitEur(card) ? `Cote actuelle : ${eur(unitEur(card))} l’unité` : esc(card.set ?? '')}</p></div></div>
+    <div class="grid2">
+      ${!editing && max > 1 ? `<label class="field">Exemplaires vendus
+        <div class="stepper"><button type="button" data-step="-1" aria-label="Moins">−</button><input name="sellQty" inputmode="numeric" value="${max}"><button type="button" data-step="1" aria-label="Plus">+</button></div></label>` : ''}
+      <label class="field">Prix de vente l’unité (€)<input name="price" inputmode="decimal" required value="${val(suggest)}"></label>
+      <label class="field">Frais et port (€)<input name="fees" inputmode="decimal" value="${val(s.fees)}" placeholder="total, facultatif"></label>
+      <label class="field">Date<input name="date" type="date" value="${iso}"></label>
+      <label class="field">Vendue sur<select name="where"><option value="">—</option>${opts(PLATFORMS, s.where)}</select></label>
+      <label class="field">Payé l’unité (€)<input name="buyPrice" inputmode="decimal" value="${val(card.buyPrice)}" placeholder="pour le bénéfice"></label>
+    </div>`;
+  $('#dlg-actions').innerHTML = `<button value="cancel" class="btn ghost" formnovalidate>Annuler</button><button value="ok" class="btn foil">${editing ? 'Enregistrer' : 'Confirmer la vente'}</button>`;
+  $('#dlg-body').onclick = (e) => {
+    const step = e.target.closest('[data-step]');
+    if (!step) return;
+    const input = $('#dlg-form input[name=sellQty]');
+    input.value = Math.min(max, Math.max(1, (parseInt(input.value, 10) || 1) + Number(step.dataset.step)));
+    buzz(8);
+  };
+  const dlg = $('#dlg');
+  dlg.returnValue = '';
+  dlg.onclick = (e) => { if (e.target === dlg) dlg.close('cancel'); };
+  dlg.showModal();
+  dlg.onclose = async () => {
+    if (dlg.returnValue !== 'ok') return;
+    const f = new FormData($('#dlg-form'));
+    const price = num(f.get('price'));
+    if (price == null) return toast('Indique le prix de vente');
+    const date = f.get('date') ? new Date(`${f.get('date')}T12:00:00`).getTime() : Date.now();
+    const sale = { price, date, ...(num(f.get('fees')) ? { fees: num(f.get('fees')) } : {}), ...(f.get('where') ? { where: f.get('where') } : {}) };
+    card.buyPrice = num(f.get('buyPrice'));
+    const n = editing ? max : Math.min(max, Math.max(1, parseInt(f.get('sellQty'), 10) || max));
+    let sold = card;
+    if (!editing && n < max) {
+      sold = { ...structuredClone(card), uid: uid(), qty: n, hist: [] };
+      card.qty = max - n;
+      card.updatedAt = Date.now();
+      collection.push(sold);
+    }
+    sold.list = 'sold';
+    sold.sale = sale;
+    sold.updatedAt = Date.now();
+    await persist(); await snapshot(); renderAll();
+    buzz(20);
+    const p = saleProfit(sold);
+    toast(editing ? 'Vente modifiée' : `Vendue${p != null ? ` : ${eur(p, true)}` : ''}`);
+  };
 }
 
 // ---------- Formulaire ajout / édition ----------
@@ -960,7 +1128,7 @@ function renderResults(rows, withSource = false) {
   results._rows = rows;
   results.innerHTML = rows.map((r, i) => {
     const p = rowEur(r.key, r.prices);
-    const have = collection.some((c) => c.source === r.key && c.refId === r.refId && c.list !== 'wish');
+    const have = owned().some((c) => c.source === r.key && c.refId === r.refId);
     return `<li data-i="${i}" class="${r.best ? 'best' : ''}">
       ${r.img ? `<img class="thumb" loading="lazy" src="${esc(r.img)}" alt="">` : '<div class="thumb"></div>'}
       <div class="meta">${r.best ? '<span class="best-tag">La plus ressemblante</span>' : ''}<div class="name">${esc(r.name)}</div>
@@ -1836,6 +2004,13 @@ $('#binder').onclick = (e) => {
   }
   openByUid(e);
 };
+$('#sold-fact').onclick = () => {
+  prefs.binderMode = 'sold';
+  savePrefs();
+  document.querySelectorAll('#binder-mode [data-m]').forEach((x) => x.classList.toggle('on', x.dataset.m === 'sold'));
+  showView('binder');
+  renderBinder();
+};
 $('#binder-mode').onclick = (e) => {
   const b = e.target.closest('[data-m]');
   if (!b) return;
@@ -1844,7 +2019,7 @@ $('#binder-mode').onclick = (e) => {
   savePrefs();
   document.querySelectorAll('#binder-mode [data-m]').forEach((x) => x.classList.toggle('on', x === b));
   const sortSel = $('#sort');
-  if (prefs.binderMode === 'cards' && sortSel.dataset.mode === 'sets') {
+  if (prefs.binderMode === 'cards' && sortSel.dataset.mode && sortSel.dataset.mode !== 'cards') {
     sortSel.dataset.mode = 'cards';
     sortSel.innerHTML = '<option value="value">Les plus chères</option><option value="recent">Ajout récent</option><option value="gain">Meilleure plus-value</option><option value="name">Nom</option><option value="set">Set</option>';
   }
@@ -2003,7 +2178,7 @@ sync = createSync({
     if (info?.first) toast(info.added > 0 ? `${info.added} carte${info.added > 1 ? 's' : ''} récupérée${info.added > 1 ? 's' : ''} depuis ton compte` : 'Classeur sauvegardé sur ton compte');
   },
   onState: (st) => { renderAccount(st); onAccountState(st); renderMe(); },
-  project: (c) => publicCard(c, unitEur(c)),
+  project: (c) => (c.list === 'sold' ? null : publicCard(c, unitEur(c))), // les ventes restent privées
   getProfile: () => { const me = myIdentity(); return { stats: profileStats(), name: me.name, avatar: me.avatar }; },
 });
 renderAccount();
