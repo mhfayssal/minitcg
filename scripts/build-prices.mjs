@@ -256,7 +256,7 @@ async function buildProfitability(sealedType) {
       const count = new Map();
       for (const c of cards) if (c.exp) count.set(c.exp, (count.get(c.exp) ?? 0) + 1);
       const exp = [...count].sort((a, b) => b[1] - a[1])[0]?.[0];
-      if (!exp) continue;
+      if (!exp) { console.log(`  ${setId} écartée : extension Cardmarket introuvable`); continue; }
       const formats = {};
       for (const p of cmSealed) {
         if (p.idExpansion !== exp) continue;
@@ -272,9 +272,9 @@ async function buildProfitability(sealedType) {
       // garde-fou : un format à moins de 40 % ou plus de 300 % du prix d'un booster est une erreur de classement
       const ref = formats.booster?.perPack;
       if (ref) for (const k of Object.keys(formats)) if (k !== 'booster' && (formats[k].perPack < ref * 0.4 || formats[k].perPack > ref * 3)) delete formats[k];
-      if (!Object.keys(formats).length) continue;
+      if (!Object.keys(formats).length) { console.log(`  ${setId} écartée : aucun booster, display ou ETB trouvé (extension ${exp})`); continue; }
       const v = setValue(setId, cards);
-      if (v.priced < 20) continue;
+      if (v.priced < 20) { console.log(`  ${setId} écartée : ${v.priced} cartes cotées`); continue; }
       out.push({ id: setId, name: set.fr || set.en, en: set.en, release: set.release, ...v, formats });
     }
     out.sort((a, b) => (b.release ?? '').localeCompare(a.release ?? ''));
