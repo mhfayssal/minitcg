@@ -1799,8 +1799,9 @@ async function renderTeam(force = false) {
       <div id="team-tab"><p class="hint">Chargement des classeurs…</p></div>
       <button class="btn ghost wide" id="team-leave">${team.owner === sync.user.uid ? 'Supprimer la team' : 'Quitter la team'}</button>
       ${team.owner === sync.user.uid ? '<button class="btn ghost wide" id="team-newcode">Désactiver l’ancien lien d’invitation</button>' : ''}`
-    : `<div class="panel" style="text-align:center"><h2>Pas encore de team</h2><p class="hint">Crée-en une et envoie le lien d'invitation à tes amis. Pour en rejoindre une, ouvre le lien qu'on t'a envoyé.</p>
-      <button class="btn foil wide" data-new="1">Créer une team</button></div>`}`;
+    : `<div class="panel" style="text-align:center"><h2>Pas encore de team</h2><p class="hint">Crée-en une et envoie le lien d'invitation à tes amis. Pour en rejoindre une, ouvre le lien qu'on t'a envoyé ou colle-le ici.</p>
+      <button class="btn foil wide" data-new="1">Créer une team</button></div>`}
+    <button class="btn ghost wide" id="team-paste">Rejoindre avec un lien</button>`;
   $('#team-chips').onclick = (e) => {
     const b = e.target.closest('[data-tid]');
     if (!b) return;
@@ -1808,11 +1809,13 @@ async function renderTeam(force = false) {
     teamState.sel = b.dataset.tid; renderTeam();
   };
   body.querySelector('[data-new]')?.addEventListener('click', createTeamFlow);
+  $('#team-paste').onclick = openPasteJoin;
   if (!team) return;
   $('#team-tabs').onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) { teamState.tab = b.dataset.t; renderTeam(); } };
   $('#team-invite').onclick = () => {
     const url = social.inviteUrl(team);
-    if (navigator.share) navigator.share({ title: `Rejoins la team ${team.name}`, text: `Rejoins ma team « ${team.name} » sur Classeur`, url }).catch(() => {});
+    const text = `Rejoins ma team « ${team.name} » sur Classeur. Ouvre le lien dans Chrome ou Safari (pas dans Snapchat ni Insta) :`;
+    if (navigator.share) navigator.share({ title: `Rejoins la team ${team.name}`, text, url }).catch(() => {});
     else copyText(url, 'Lien d’invitation copié');
   };
   $('#team-leave').onclick = async () => {
@@ -1912,42 +1915,102 @@ async function createTeamFlow() {
 }
 
 // ---------- Liens : #/c/{uid} (classeur partagé), #/join/{team}/{code}/{nom} (invitation) ----------
-let pendingJoin = null;
+// L'invitation est gardée sur l'appareil : elle survit à la connexion Google (qui recharge la page)
+// et à l'ouverture de l'appli installée sur Android (même stockage que Chrome).
+const JOIN_KEY = 'classeur-join';
+let pendingJoin = (() => {
+  try {
+    const j = JSON.parse(localStorage.getItem(JOIN_KEY) ?? 'null');
+    return j && Date.now() - j.at < 14 * 864e5 ? j : null;
+  } catch { return null; }
+})();
+function setPendingJoin(j) {
+  pendingJoin = j ? { ...j, at: Date.now() } : null;
+  try { j ? localStorage.setItem(JOIN_KEY, JSON.stringify(pendingJoin)) : localStorage.removeItem(JOIN_KEY); } catch {}
+}
 function route() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
   if (parts[0] === 'c' && parts[1]) { openProfile(parts[1], 'link'); return; }
-  if (parts[0] === 'join' && parts[1] && parts[2]) {
-    pendingJoin = { id: parts[1], code: parts[2], name: decodeURIComponent(parts[3] ?? 'la team') };
+  const inv = social.parseInvite(location.href);
+  if (inv) {
+    setPendingJoin(inv);
     history_replace();
+    openJoinSheet();
+  } else if (pendingJoin) {
     openJoinSheet();
   }
 }
 function history_replace() { window.history.replaceState(null, '', location.pathname); }
 
+const inviteLink = (j) => `${location.origin}${location.pathname}?j=${encodeURIComponent(j.id)}&c=${encodeURIComponent(j.code)}&n=${encodeURIComponent(j.name)}`;
+
+// Snapchat, Instagram, WhatsApp… ouvrent les liens dans leur propre navigateur, où Google refuse la connexion.
+function inAppJoinHtml(j) {
+  const p = devicePlatform();
+  const url = inviteLink(j);
+  const chrome = `intent://${location.host}${location.pathname}?j=${encodeURIComponent(j.id)}&c=${encodeURIComponent(j.code)}&n=${encodeURIComponent(j.name)}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(url)};end`;
+  return `
+    <p class="hint">Tu es dans le navigateur d’une autre appli (Snapchat, Instagram…). Google n’y autorise pas la connexion : ouvre l’invitation dans ${p.ios ? 'Safari' : 'Chrome'}.</p>
+    ${p.android ? `<a class="btn foil wide" href="${esc(chrome)}">Ouvrir dans Chrome</a>` : `<ol class="steps-inline"><li>Touche le menu <b>⋯</b> ou <b>⋮</b> en haut de l’écran</li><li>Choisis « Ouvrir dans Safari » ou « Ouvrir dans le navigateur »</li></ol>`}
+    <button class="btn ghost wide" data-act="copy">Copier le lien d’invitation</button>
+    <p class="hint small">Si Classeur est déjà installé sur ton téléphone, ouvre-le, va dans Team puis « Rejoindre avec un lien » et colle-le.</p>`;
+}
+
 function openJoinSheet() {
   const j = pendingJoin;
   if (!j) return;
+  const u = sync.user;
+  const inApp = devicePlatform().inApp && !u;
   $('#sheet-body').innerHTML = `
     <div class="sheet-inner account-sheet"><div class="grabber"></div><div class="vault" aria-hidden="true"></div>
       <h2>Rejoindre « ${esc(j.name)} »</h2>
+      ${inApp ? inAppJoinHtml(j) : `
       <p class="hint">Les membres verront ton classeur et ta wishlist, avec les cotes. Tes prix payés restent privés.</p>
-      ${sync.user ? '<button class="btn foil wide" data-act="join">Rejoindre la team</button>' : `<button class="btn google wide" data-act="google">${G_LOGO}Continuer avec Google</button>`}
+      ${u ? `<div class="join-as">${u.photoURL ? `<img src="${esc(u.photoURL)}" alt="" referrerpolicy="no-referrer">` : '<span class="avatar"></span>'}
+          <div><small>Tu vas rejoindre avec</small><strong>${esc(u.displayName || 'ton compte')}</strong><span class="hint">${esc(u.email ?? '')}</span></div></div>
+        <button class="btn foil wide" data-act="join">Rejoindre la team</button>
+        <button class="btn ghost wide" data-act="switch">Ce n’est pas le bon compte</button>`
+      : `<p class="hint">Connecte-toi avec ton compte Google pour rejoindre la team. Tu pourras choisir le compte.</p>
+        <button class="btn google wide" data-act="google">${G_LOGO}Continuer avec Google</button>`}`}
       <button class="btn ghost wide" data-act="no">Pas maintenant</button></div>`;
   const sheet = $('#sheet');
   sheet.onclick = async (e) => {
     if (e.target === sheet) return sheet.close();
     const act = e.target.closest('[data-act]')?.dataset.act;
-    if (act === 'no') { pendingJoin = null; sheet.close(); }
+    if (act === 'no') { setPendingJoin(null); sheet.close(); }
+    if (act === 'copy') copyText(inviteLink(j), 'Lien d’invitation copié');
     if (act === 'google') { sheet.close(); await doSignIn(); }
+    if (act === 'switch') {
+      if (!confirm('Changer de compte Google ? Ton classeur reste sur cet appareil.')) return;
+      sheet.close();
+      await sync.signOut();
+      await doSignIn(); // Google propose alors de choisir le compte
+    }
     if (act === 'join') { sheet.close(); await doJoin(); }
   };
   if (!sheet.open) sheet.showModal();
 }
 
+// Rejoindre en collant le lien (utile depuis l'appli installée, qui ne reçoit pas les liens sur iPhone)
+async function openPasteJoin() {
+  const ask = (pre = '') => {
+    const t = prompt('Colle ici le lien d’invitation reçu :', pre);
+    if (t == null) return;
+    const inv = social.parseInvite(t);
+    if (!inv) return toast('Ce n’est pas un lien d’invitation Classeur');
+    setPendingJoin(inv);
+    openJoinSheet();
+  };
+  let clip = '';
+  try { clip = await navigator.clipboard.readText(); } catch {}
+  if (social.parseInvite(clip)) { setPendingJoin(social.parseInvite(clip)); return openJoinSheet(); }
+  ask(clip);
+}
+
 async function doJoin() {
   const j = pendingJoin;
   if (!j || !sync.user) return;
-  pendingJoin = null;
+  setPendingJoin(null);
   try {
     const teams = await loadTeams(true);
     await social.joinTeam(sync.user, j.id, j.code, teams);
@@ -1956,7 +2019,7 @@ async function doJoin() {
     showView('team');
     renderTeam(true);
   } catch (e) {
-    toast(e.code === 'permission-denied' ? 'Ce lien d’invitation n’est plus valable' : `Impossible : ${e.code ?? e.message}`);
+    toast(e.code === 'permission-denied' ? 'Ce lien d’invitation n’est plus valable : demande un nouveau lien' : `Impossible : ${e.code ?? e.message}`);
   }
 }
 
@@ -2203,5 +2266,5 @@ renderAll();
 const last = (await load('lastRefresh')) ?? 0;
 if (collection.length && Date.now() - last > 12 * 3600e3) refreshPrices({ silent: true });
 // Première ouverture : proposer le compte (une seule fois)
-if (!location.hash.startsWith('#/') && !localStorage.getItem('classeur-welcome') && !localStorage.getItem('classeur-sync')) setTimeout(() => openAccountSheet('welcome'), 800);
+if (!location.hash.startsWith('#/') && !pendingJoin && !social.parseInvite(location.href) && !localStorage.getItem('classeur-welcome') && !localStorage.getItem('classeur-sync')) setTimeout(() => openAccountSheet('welcome'), 800);
 route();

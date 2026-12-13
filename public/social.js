@@ -7,7 +7,17 @@ import { loadFirebase } from './sync.js';
 export const MAX_TEAMS = 5;
 const SITE = () => location.origin + location.pathname;
 export const shareUrl = (uid) => `${SITE()}#/c/${uid}`;
-export const inviteUrl = (team) => `${SITE()}#/join/${team.id}/${team.inviteCode}/${encodeURIComponent(team.name)}`;
+// Invitation en paramètres (et non après #) : le lien survit à l'ouverture dans Chrome depuis une autre appli.
+export const inviteUrl = (team) => `${SITE()}?j=${encodeURIComponent(team.id)}&c=${encodeURIComponent(team.inviteCode)}&n=${encodeURIComponent(team.name)}`;
+// Lit une invitation, ancien format (#/join/id/code/nom) ou nouveau (?j=…&c=…&n=…), dans un lien ou un texte collé
+export function parseInvite(text) {
+  const t = String(text ?? '');
+  const q = t.match(/[?&]j=([^&\s#]+)&c=([^&\s#]+)(?:&n=([^&\s#]*))?/);
+  if (q) return { id: decodeURIComponent(q[1]), code: decodeURIComponent(q[2]), name: decodeURIComponent(q[3] || 'la team') };
+  const h = t.match(/#\/join\/([^/\s]+)\/([^/\s]+)(?:\/([^\s]*))?/);
+  if (h) return { id: h[1], code: h[2], name: decodeURIComponent(h[3] || 'la team') };
+  return null;
+}
 
 const code = () => {
   const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

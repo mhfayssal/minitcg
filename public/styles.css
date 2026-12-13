@@ -392,3 +392,13 @@ main { position: relative; }
 .sold-card::before { content: "Vendue"; position: absolute; z-index: 4; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(-14deg);
   padding: 4cqw 7cqw; border: 1.6cqw solid var(--paper); border-radius: 4cqw; color: var(--paper); font-weight: 800; font-size: 11cqw;
   letter-spacing: .04em; background: rgba(23,21,42,.55); }
+
+/* Invitation */
+.join-as { display: flex; align-items: center; gap: 12px; text-align: left; margin: 14px 0 4px; padding: 12px; border-radius: 14px; background: var(--ink); }
+.join-as img, .join-as .avatar { width: 40px; height: 40px; border-radius: 50%; flex: none; }
+.join-as small { display: block; color: var(--muted); font-size: 12px; }
+.join-as strong { display: block; }
+.join-as .hint { font-size: 13px; }
+.steps-inline { text-align: left; margin: 10px 0 14px; padding-left: 22px; line-height: 1.5; }
+.hint.small { font-size: 12px; }
+a.btn { display: flex; align-items: center; justify-content: center; text-decoration: none; }
