@@ -217,6 +217,17 @@ async function buildCardmarketSealed() {
   }
 }
 
+// Format d'un produit scellé, d'après son nom Cardmarket (les catégories mélangent les formats)
+export function formatOf(name) {
+  const n = String(name);
+  if (/case|blister|build & battle|coin|checklane|pok[eé]mon center|\(\d+ cards?\)|fun pack|code|half|mini|tin|collection|premium/i.test(n)) return null;
+  if (/elite trainer box/i.test(n)) return 'etb';
+  if (/booster bundle/i.test(n)) return 'bundle';
+  if (/booster box|display/i.test(n)) return 'display';
+  if (/booster$/i.test(n.trim())) return 'booster';
+  return null;
+}
+
 // ---------- Rentabilité des extensions Écarlate et Violet / Méga-Évolution ----------
 const EV_SERIES = /^(Scarlet & Violet|Mega Evolution)$/;
 async function buildProfitability(sealedType) {
@@ -244,32 +255,25 @@ async function buildProfitability(sealedType) {
       const formats = {};
       for (const p of cmSealed) {
         if (p.idExpansion !== exp) continue;
-        const type = sealedType(p.name, p.categoryName);
-        if (!['Booster', 'Display', 'ETB', 'Bundle'].includes(type) || /sleeved|code|case|half|mini|blister/i.test(p.name)) continue;
+        const key = formatOf(p.name);
+        if (!key) continue;
         const g = cmGuide.get(p.idProduct);
         const price = g?.trend || g?.avg || 0;
-        const packs = packsIn(p.name, type);
+        const packs = packsIn(p.name, { booster: 'Booster', display: 'Display', etb: 'ETB', bundle: 'Bundle' }[key]);
         if (!(price > 0.5) || !packs) continue;
         const per = price / packs;
-        const key = type === 'Booster' ? 'booster' : type === 'Display' ? 'display' : type === 'ETB' ? 'etb' : 'bundle';
         if (!formats[key] || per < formats[key].perPack) formats[key] = { name: p.name, price: Math.round(price * 100) / 100, packs, perPack: Math.round(per * 100) / 100 };
       }
+      // garde-fou : un format à moins de 40 % ou plus de 300 % du prix d'un booster est une erreur de classement
+      const ref = formats.booster?.perPack;
+      if (ref) for (const k of Object.keys(formats)) if (k !== 'booster' && (formats[k].perPack < ref * 0.4 || formats[k].perPack > ref * 3)) delete formats[k];
       if (!Object.keys(formats).length) continue;
       const v = setValue(setId, cards);
       if (v.priced < 20) continue;
       out.push({ id: setId, name: set.fr || set.en, en: set.en, release: set.release, ...v, formats });
     }
     out.sort((a, b) => (b.release ?? '').localeCompare(a.release ?? ''));
-    // pour vérifier le classement des produits : tous les scellés d'une extension
-    const dbg = out.find((x) => x.id === 'sv10');
-    if (dbg) {
-      const exp = [...cmInfo.cards.values()].find((c) => c.set === 'sv10' && c.cm && expOf.get(c.cm))?.cm;
-      const e = expOf.get(exp);
-      for (const p of cmSealed.filter((q) => q.idExpansion === e)) {
-        const g = cmGuide.get(p.idProduct);
-        console.log(`   [sv10] ${p.name} | ${p.categoryName} | ${sealedType(p.name, p.categoryName)} | ${g?.trend ?? '-'}`);
-      }
-    }
+
     console.log(`✔ Rentabilité : ${out.length} extensions (${out.map((x) => x.id).join(', ')})`);
     return out;
   } catch (e) {
