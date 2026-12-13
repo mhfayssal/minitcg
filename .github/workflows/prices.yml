@@ -25,8 +25,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Outil d'images (empreintes visuelles)
+        run: npm i --no-save --no-package-lock sharp@0.33
+      - name: Cache des empreintes visuelles
+        uses: actions/cache@v4
+        with:
+          path: scripts/.hash-cache.json
+          key: hash-cache-${{ github.run_id }}
+          restore-keys: hash-cache-
       - name: Récupérer les catalogues et les prix
         run: node scripts/build-prices.mjs
+      - name: Test de la reconnaissance par l'illustration
+        run: node scripts/hash-selftest.mjs || true
       - name: Résumé
         run: cat public/data/meta.json
       - name: Rentabilité

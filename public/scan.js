@@ -1,3 +1,4 @@
+import { hashVariants } from './phash.js';
 // Scan de carte : photo → OCR (Tesseract.js, dans le navigateur) → numéro de carte.
 
 const CFG = {
@@ -346,6 +347,39 @@ async function getWorker() {
   return workerP;
 }
 
+// ---------- Empreinte visuelle ----------
+// Même calcul que la génération nocturne (phash.js) : la zone autour de la carte réduite à 256 px de large
+// en niveaux de gris, puis les empreintes de plusieurs cadrages autour de la carte repérée.
+export function imageHashes(src, rect) {
+  const { w, h } = dims(src);
+  const R = rect ?? { x: w * 0.06, y: h * 0.06, w: w * 0.88, h: h * 0.88 };
+  // marge autour de la carte, pour pouvoir décaler et agrandir le cadrage
+  const m = 0.16;
+  const ex = Math.max(0, R.x - R.w * m), ey = Math.max(0, R.y - R.h * m);
+  const ew = Math.min(w - ex, R.w * (1 + 2 * m)), eh = Math.min(h - ey, R.h * (1 + 2 * m));
+  // réduction par étapes (÷ 2) pour moyenner proprement, puis 256 px de large
+  let cur = src, sx = ex, sy = ey, cw = ew, ch = eh;
+  while (cw / 2 >= 256) {
+    const c = document.createElement('canvas');
+    c.width = Math.round(cw / 2); c.height = Math.round(ch / 2);
+    const x = c.getContext('2d');
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(cur, sx, sy, cw, ch, 0, 0, c.width, c.height);
+    cur = c; sx = 0; sy = 0; cw = c.width; ch = c.height;
+  }
+  const W = 256, H = Math.max(1, Math.round((eh / ew) * 256));
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(cur, sx, sy, cw, ch, 0, 0, W, H);
+  const d = ctx.getImageData(0, 0, W, H).data;
+  const g = new Float64Array(W * H);
+  for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+  const k = W / ew;
+  return hashVariants(g, W, H, { x: (R.x - ex) * k, y: (R.y - ey) * k, w: R.w * k, h: R.h * k });
+}
+
 // ---------- Nom en japonais ou en chinois ----------
 // Chargés seulement quand le numéro reste illisible (environ 2 Mo par langue, gardés ensuite par le navigateur).
 const cjkWorkers = {};
@@ -544,11 +578,57 @@ export class LiveScanner {
     try { await this.track.applyConstraints({ advanced: [{ torch: on }] }); return true; } catch { return false; }
   }
 
+  // Note l'image avant de la lire : netteté (variance du laplacien), mouvement (écart avec l'image précédente),
+  // luminosité et reflets (pixels brûlés dans les bandes du numéro). Calcul sur une vignette de 120 px : quelques ms.
+  quality(rect) {
+    const W = 120, H = Math.round(W * rect.h / rect.w);
+    this.qc ??= document.createElement('canvas');
+    const c = this.qc;
+    if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(this.video, rect.x, rect.y, rect.w, rect.h, 0, 0, W, H);
+    const d = ctx.getImageData(0, 0, W, H).data;
+    const g = new Float32Array(W * H);
+    let sum = 0;
+    for (let i = 0, j = 0; j < g.length; i += 4, j++) { g[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; sum += g[j]; }
+    const mean = sum / g.length;
+    let lap = 0, lapSq = 0, n = 0, burnt = 0, band = 0, motion = 0;
+    for (let y = 1; y < H - 1; y++) {
+      for (let x = 1; x < W - 1; x++) {
+        const k = y * W + x;
+        const v = 4 * g[k] - g[k - 1] - g[k + 1] - g[k - W] - g[k + W];
+        lap += v; lapSq += v * v; n++;
+        if (y > H * 0.72 || y < H * 0.12) { band++; if (g[k] > 245) burnt++; }
+      }
+    }
+    if (this.prevQ?.length === g.length) { for (let j = 0; j < g.length; j += 3) motion += Math.abs(g[j] - this.prevQ[j]); motion /= g.length / 3; }
+    this.prevQ = g;
+    const sharp = lapSq / n - (lap / n) ** 2;
+    return { mean, sharp, motion, glare: burnt / Math.max(1, band) };
+  }
+
   async loop() {
-    const recent = []; let tries = 0, nameTried = false;
+    const recent = []; let tries = 0, nameTried = false, skipped = 0, sharpMax = 0;
     while (this.running) {
       const rect = this.getFrameRect();
       if (!rect || this.video.readyState < 2) { await sleep(200); continue; }
+      const q = this.quality(rect);
+      if (globalThis.__scanDebug) globalThis.__scanDebug.push([Math.round(q.sharp), Math.round(q.motion), Math.round(q.mean), Math.round(q.glare * 100)]);
+      sharpMax = Math.max(sharpMax * 0.995, q.sharp);
+      // pièce sombre : la lampe s'allume toute seule une fois (le bouton permet de l'éteindre)
+      if (q.mean < 55 && this.canTorch && !this.autoTorch) { this.autoTorch = true; if (await this.torch(true)) this.onTorch?.(true); }
+      const moving = q.motion > 14;
+      // flou : très en dessous de la meilleure image vue, ou sous un seuil absolu (une carte nette en a des milliers)
+      const blurry = q.sharp < 150 || q.sharp < sharpMax * 0.35;
+      const state = moving ? 'move' : blurry ? 'blur' : q.glare > 0.04 ? 'glare' : 'ok';
+      this.onQuality?.(state);
+      // on ne lit que les images nettes et immobiles (une sur cinq malgré tout, au cas où la mesure se trompe)
+      if ((moving || blurry) && ++skipped % 5) {
+        this.onStatus?.(moving ? 'Ne bouge plus…' : 'Image floue : recule un peu ou touche l’écran pour faire la mise au point');
+        await sleep(90);
+        continue;
+      }
+      if (state === 'glare') this.onStatus?.('Reflet sur la carte : incline-la légèrement');
       tries++;
       // alterne plusieurs zones : bas gauche (Pokémon, Dragon Ball), bas complet (Gundam), bande plus haute
       const band = ZONES[tries % ZONES.length];
@@ -565,10 +645,21 @@ export class LiveScanner {
         const hits = recent.filter((k) => k === key).length;
         this.onStatus?.(hits >= 2 ? `Numéro ${key} lu` : `Je lis ${key}… garde la carte immobile`);
         if (hits >= 2) return this.finish(found, data.text, rect);
-      } else if (tries > 4) {
+      } else if (tries > 4 && state === 'ok') {
         this.onStatus?.(tries > 12
           ? 'Toujours flou ? Recule un peu, touche l’image pour la mise au point, ou change d’objectif ⟲'
           : 'Le numéro en bas doit être net : recule un peu si c’est flou');
+      }
+      // sans numéro : l'illustration, comparée aux empreintes du catalogue (validée si reconnue deux fois)
+      if (!key && tries >= 5 && tries % 3 === 0 && this.onImage && state === 'ok') {
+        const c = document.createElement('canvas');
+        c.width = Math.round(rect.w); c.height = Math.round(rect.h);
+        c.getContext('2d').drawImage(this.video, rect.x, rect.y, rect.w, rect.h, 0, 0, c.width, c.height);
+        try {
+          const rows = await this.onImage(c);
+          if (!this.running) return;
+          if (rows?.length) return this.finish(found, data.text, rect, { imageRows: rows });
+        } catch {}
       }
       // toutes les 6 lectures sans numéro : photo pleine résolution (si le téléphone le permet), lecture plus fine
       if (!key && tries % 6 === 0 && 'ImageCapture' in globalThis) {
@@ -626,14 +717,14 @@ export class LiveScanner {
     }
   }
 
-  async finish(found, text, rect) {
+  async finish(found, text, rect, extra = {}) {
     navigator.vibrate?.(25);
     const c = document.createElement('canvas');
     c.width = Math.round(rect.w); c.height = Math.round(rect.h);
     c.getContext('2d').drawImage(this.video, rect.x, rect.y, rect.w, rect.h, 0, 0, c.width, c.height);
     const thumb = await thumbnail(c);
     this.stop();
-    this.onResult?.({ ...found, text, thumb, photo: c, rect: null, live: true, slab: this.slab ?? null });
+    this.onResult?.({ ...found, text, thumb, photo: c, rect: null, live: true, slab: this.slab ?? null, ...extra });
   }
 
   stop() {

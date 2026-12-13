@@ -448,3 +448,9 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
 .linkish { display: inline; border: 0; background: none; color: var(--paper); text-decoration: underline; font: inherit; padding: 0; cursor: pointer; }
 .ev-games { margin: 0 0 10px; }
 .ev-games:empty { display: none; }
+
+/* Scan en direct : couleur du cadre selon la qualité de l'image */
+.scan-frame[data-q="ok"] { outline-color: var(--up); }
+.scan-frame[data-q="move"], .scan-frame[data-q="blur"] { outline-color: #ffbf69; }
+.scan-frame[data-q="glare"] { outline-color: #ffe6a3; }
+.scan-frame[data-q="move"] .scan-zone::after, .scan-frame[data-q="blur"] .scan-zone::after { animation-play-state: paused; opacity: .35; }

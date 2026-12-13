@@ -194,6 +194,7 @@ export function cardmarketPrices(g) {
 }
 
 let cmGuide = null;
+let pokemonEnRows = [];
 let tcgdexDir = null;
 // identifiant TCGplayer d'une carte japonaise → son nom en japonais (pour la reconnaissance du nom imprimé)
 export const jaNames = new Map();
@@ -289,6 +290,30 @@ async function buildProfitability(sealedType) {
     console.warn(`⚠ Rentabilité indisponible : ${e.message}`);
     return null;
   }
+}
+
+// ---------- Empreintes visuelles (reconnaissance par l'illustration) ----------
+// Pokémon : images TCGdex des extensions Écarlate et Violet et Méga (la carte FR a la même illustration que l'EN).
+// Autres jeux : images TCGplayer. Le cache garde les empreintes d'une nuit à l'autre ; au plus HASH_MAX_NEW nouvelles par nuit.
+async function buildImageHashes(catalogs) {
+  try {
+    await import('sharp');
+  } catch {
+    console.warn('⚠ Empreintes ignorées : module sharp absent');
+    return;
+  }
+  const { buildHashes } = await import('./hashes.mjs');
+  const tp = (id) => `https://tcgplayer-cdn.tcgplayer.com/product/${id}_200w.jpg`;
+  const entries = [];
+  for (const r of pokemonEnRows) if (r[7] && /^(sv|me)/i.test(r[0])) entries.push({ key: 'pokemon', id: r[0], url: `${r[7]}/low.webp` });
+  for (const r of catalogs['pokemon-jp'] ?? []) if (/^(SV|M\d|m\d|MEGA)/i.test(r[2]) && Object.keys(r[5] ?? {}).length) entries.push({ key: 'pokemon-jp', id: r[0], url: tp(r[0]) });
+  for (const key of ['one-piece', 'gundam', 'dbs-fw']) for (const r of catalogs[key] ?? []) if (Object.keys(r[5] ?? {}).length) entries.push({ key, id: r[0], url: tp(r[0]) });
+  const sources = await buildHashes(entries, {
+    cachePath: new URL('.hash-cache.json', import.meta.url),
+    maxNew: Number(process.env.HASH_MAX_NEW ?? 60000),
+    ua: UA,
+  });
+  await writeFile(new URL('hashes.json', OUT), JSON.stringify({ v: 1, sources }));
 }
 
 // ---------- Pokémon chinois (traditionnel : Taïwan, Hong Kong) ----------
@@ -419,6 +444,7 @@ async function buildPokemonCatalogs(meta) {
         priced++;
       }
       names[lang] = new Map(cards.map((c) => [c.id, c.name]));
+      if (lang === 'en') pokemonEnRows = rows;
       // chaque carte est aussi trouvable par son nom dans l'autre langue (Dracaufeu ↔ Charizard)
       await writeFile(new URL(`pokemon-${lang}.json`, OUT), JSON.stringify({ currency: 'EUR', cards: rows }));
       meta.games[`pokemon-${lang}`] = { label: `Pokémon ${lang.toUpperCase()}`, cards: rows.length, priced };
@@ -458,6 +484,7 @@ async function main() {
   const sealedRows = await buildCardmarketSealed();
   const otherEv = [];
   const jpByProduct = new Map();
+  const catalogs = {};
 
   for (const game of GAMES) {
     const cat = categories.find((c) => game.match.test(c.name) || game.match.test(c.displayName ?? ''));
@@ -485,6 +512,7 @@ async function main() {
     }
     console.log(`  + ${sealed.length} produits scellés`);
     if (game.key === 'pokemon-jp') for (const r of cards) jpByProduct.set(r[0], r);
+    catalogs[game.key] = cards;
     if (BOX_MODELS[game.key]) otherEv.push(...gameProfitability(game.key, groups, cards, sealed, meta.usdToEur));
     // relevé des raretés et des variantes (pour le calcul de rentabilité)
     const rar = new Map(), tag = new Map();
@@ -520,6 +548,7 @@ async function main() {
     meta.games['pokemon-cn'] = { label: 'Pokémon CN', cards: cn.length, priced: cn.filter((r) => r[5].normal).length };
   }
   const ev = await buildProfitability(sealedType);
+  await buildImageHashes(catalogs);
   if (ev || otherEv.length) await writeFile(new URL('ev.json', OUT), JSON.stringify({ updated: meta.cardmarketUpdated ?? meta.updated, sets: [...(ev ?? []), ...otherEv] }));
   meta.games.sealed = { label: 'Scellé', cards: sealedRows.length };
   console.log(`✔ Scellé : ${sealedRows.length} produits au total`);

@@ -1,5 +1,6 @@
 // Classeur — suivi de collection TCG, sans backend. Tout est stocké dans IndexedDB sur l'appareil.
-import { scanCard, thumbnail, rankByImage, LiveScanner, readCjkName } from './scan.js';
+import { scanCard, thumbnail, rankByImage, LiveScanner, readCjkName, imageHashes } from './scan.js';
+import { buildIndex, searchIndex, isSure, MAYBE_D } from './phash.js';
 import { createSync, publicCard } from './sync.js';
 import * as social from './social.js';
 
@@ -1288,6 +1289,37 @@ function findCjkName(text) {
   return hits.filter((h) => h.best >= top - 0.01).slice(0, 40).map((h) => h.row);
 }
 
+// ---------- Reconnaissance par l'illustration ----------
+let hashIndexP = null;
+const loadHashIndex = () => (hashIndexP ??= fetch('data/hashes.json').then((r) => r.json()).then((d) => buildIndex(d.sources)).catch(() => { hashIndexP = null; return null; }));
+// Cartes dont l'illustration ressemble le plus à la photo. « sûre » : très proche et nettement devant la suivante.
+async function matchImage(src, rect) {
+  const index = await loadHashIndex();
+  if (!index) return { rows: [], confident: false };
+  const found = searchIndex(index, imageHashes(src, rect), 8).filter((f) => f.d <= MAYBE_D);
+  const rows = [];
+  for (const f of found) {
+    const keys = f.key === 'pokemon' ? (prefs.source === 'pokemon-en' ? ['pokemon-en', 'pokemon-fr'] : ['pokemon-fr', 'pokemon-en']) : [f.key];
+    for (const k of keys) {
+      try {
+        const cat = catalogOf(await loadIndex(k));
+        const r = cat?.byRef.get(f.id);
+        if (r) { rows.push({ ...rowFromIndex(k, r), imgD: f.d }); break; }
+      } catch {}
+    }
+    // carte japonaise : sa version chinoise si c'est la langue choisie
+    if (f.key === 'pokemon-jp' && prefs.asianLang === 'CN') {
+      try {
+        const cn = (await loadIndex('pokemon-cn')).cards.find((r) => r[7] === `tp:${f.id}`);
+        if (cn) rows.unshift({ ...rowFromIndex('pokemon-cn', cn), imgD: f.d });
+      } catch {}
+    }
+  }
+  const confident = isSure(found);
+  if (rows[0]) rows[0].best = confident;
+  return { rows, confident, d: found[0]?.d, id: found[0] && `${found[0].key}:${found[0].id}` };
+}
+
 async function candidatesFor(res) {
   const rows = [];
   for (const { n, total } of res.pokemon) {
@@ -1368,8 +1400,17 @@ async function handleScanResult(res) {
   let byName = false;
   if (!rows.length) {
     await Promise.all(Object.keys(SOURCES).filter((k) => !SOURCES[k].sealed).map((k) => loadIndex(k).catch(() => null)));
-    rows = findByName(res.text);
+    if (res.imageRows) res.byImage = 'sure';
+    rows = res.imageRows ?? findByName(res.text);
     if (!rows.length) rows = findCjkName(res.text);
+    // l'illustration : comparée aux empreintes du catalogue (quelques millisecondes)
+    if (!rows.length && res.photo) {
+      status.textContent = 'Numéro illisible : comparaison de l’illustration…';
+      try {
+        const m = await matchImage(res.photo, res.rect ?? (res.live ? { x: 0, y: 0, w: res.photo.width, h: res.photo.height } : undefined));
+        if (m.rows.length) { rows = m.rows; res.byImage = m.confident ? 'sure' : 'maybe'; }
+      } catch {}
+    }
     // dernier recours : lire le nom imprimé en japonais ou en chinois (modèle chargé à la demande)
     if (!rows.length && res.photo && !(res.pokemon.length || res.codes.length || res.promos?.length)) {
       status.textContent = 'Numéro illisible : lecture du nom japonais ou chinois…';
@@ -1403,7 +1444,10 @@ async function handleScanResult(res) {
       isNew: true,
     });
   }
-  if (byName) status.textContent = `Numéro illisible, mais le nom « ${rows[0].name} » a été reconnu. Touche la bonne carte.`;
+  if (res.byImage) status.textContent = res.byImage === 'sure'
+    ? `Numéro illisible, carte reconnue à son illustration : « ${rows[0].name} ». Vérifie et touche-la.`
+    : 'Numéro illisible. Voici les cartes dont l’illustration ressemble le plus : touche la bonne.';
+  else if (byName) status.textContent = `Numéro illisible, mais le nom « ${rows[0].name} » a été reconnu. Touche la bonne carte.`;
   else if (!read) {
     status.innerHTML = `Numéro illisible. Rapproche la carte, à plat et sans reflet sur le bas, ou tape le nom.
       <details><summary>Texte lu</summary><small>${esc(res.text.replace(/\s+/g, ' ').trim().slice(0, 300)) || 'rien'}</small></details>`;
@@ -1500,6 +1544,18 @@ async function openScanner() {
       await handleScanResult(res);
     },
   });
+  live.onQuality = (st) => { $('#scan-frame').dataset.q = st; };
+  // en direct : même illustration reconnue deux fois de suite avec assurance → on valide
+  let lastImg = null;
+  live.onImage = async (canvas) => {
+    const m = await matchImage(canvas, { x: 0, y: 0, w: canvas.width, h: canvas.height });
+    globalThis.__scanDebug?.push(['img', m.d, m.id, m.confident]);
+    if (!m.confident) { lastImg = null; return null; }
+    if (lastImg === m.id) return m.rows;
+    lastImg = m.id;
+    return null;
+  };
+  live.onTorch = (on) => { $('#scan-torch').classList.toggle('on', on); toast('Lampe allumée : il fait sombre'); };
   live.onNameText = (text, cjk) => (cjk ? findCjkName(text) : findByName(text)).length > 0;
   live.cjkPrefer = prefs.asianLang === 'CN' ? 'chi_tra' : 'jpn';
   try {
