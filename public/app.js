@@ -1500,6 +1500,8 @@ async function openScanner() {
       await handleScanResult(res);
     },
   });
+  live.onQuality = (st) => { $('#scan-frame').dataset.q = st; };
+  live.onTorch = (on) => { $('#scan-torch').classList.toggle('on', on); toast('Lampe allumée : il fait sombre'); };
   live.onNameText = (text, cjk) => (cjk ? findCjkName(text) : findByName(text)).length > 0;
   live.cjkPrefer = prefs.asianLang === 'CN' ? 'chi_tra' : 'jpn';
   try {
