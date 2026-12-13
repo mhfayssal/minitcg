@@ -230,6 +230,8 @@ export function formatOf(name) {
 
 // ---------- Rentabilité des extensions Écarlate et Violet / Méga-Évolution ----------
 const EV_SERIES = /^(Scarlet & Violet|Mega Evolution)$/;
+// Extensions spéciales dont la composition des boosters et les taux de tirage ne sont pas connus
+const EV_SKIP = new Set(['30th']);
 async function buildProfitability(sealedType) {
   if (!cmGuide || !cmInfo || !cmSealed.length) return null;
   try {
@@ -238,7 +240,7 @@ async function buildProfitability(sealedType) {
     const bySet = new Map();
     for (const [id, c] of cmInfo.cards) {
       const set = cmInfo.sets.get(c.set);
-      if (!set || !EV_SERIES.test(set.serie) || !c.cm) continue;
+      if (!set || !EV_SERIES.test(set.serie) || EV_SKIP.has(c.set) || !c.cm) continue;
       const g = cmGuide.get(c.cm);
       const normal = g?.trend || g?.avg || 0;
       const holo = g?.['trend-holo'] || g?.['avg-holo'] || 0;
