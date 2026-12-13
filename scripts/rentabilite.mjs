@@ -18,6 +18,23 @@ export const RATES = {
   sv10: { ...DEFAULT, dr: 1 / 5, ur: 1 / 16, ir: 1 / 12, sir: 1 / 94, hr: 1 / 149 },
   me: { ...DEFAULT, dr: 1 / 5, ur: 1 / 12, ir: 1 / 9, sir: 1 / 70 }, // Méga-Évolution
 };
+// Composition d'un booster : nombre de communes et peu communes, puis les emplacements « chance »
+// (base : ce qu'on tire quand ce n'est pas une carte chance ; hits : les raretés possibles).
+const SV_PACK = { c: 4, u: 3, slots: [
+  { base: 'r', hits: ['dr', 'ur', 'shinyUr'] },
+  { base: 'rev', hits: ['ace'] },
+  { base: 'rev', hits: ['ir', 'sir', 'hr', 'shiny'] },
+] };
+// 30 ans (30th Celebration) : 5 cartes, dont un Pikachu holo garanti. Taux comptés par TCGplayer sur plus de 3 000 boosters.
+RATES['30th'] = { dr: 1 / 5, ir: 1 / 5, cc: 1 / 10, sir: 1 / 21, fur: 1 / 120 };
+const PACKS = {
+  '30th': { c: 2, u: 0, slots: [
+    { base: 'c', hits: ['ir', 'cc', 'sir', 'fur'] },
+    { base: 'r', hits: ['dr'] },
+    { base: 'pika', hits: [] },
+  ] },
+};
+export const packFor = (setId) => PACKS[setId] ?? SV_PACK;
 export const ratesFor = (setId) => RATES[setId] ?? (/^me/.test(setId) ? RATES.me : DEFAULT);
 
 // Rareté TCGdex → groupe utilisé dans le calcul
@@ -34,6 +51,9 @@ export function rarityGroup(r) {
   if (x === 'ace spec rare') return 'ace';
   if (x === 'shiny rare') return 'shiny';
   if (x === 'shiny ultra rare') return 'shinyUr';
+  if (x === 'pikachu rare') return 'pika';
+  if (x === 'futuristic rare') return 'fur';
+  if (x === 'classic collection') return 'cc';
   return null;
 }
 
@@ -41,6 +61,7 @@ export const LABELS = {
   c: 'Commune', u: 'Peu commune', r: 'Rare', rev: 'Reverse', dr: 'Double rare', ur: 'Ultra rare',
   ir: 'Illustration rare', sir: 'Illustration spéciale', hr: 'Hyper rare', ace: 'ACE SPEC',
   shiny: 'Chromatique', shinyUr: 'Chromatique ultra rare',
+  pika: 'Pikachu holo', cc: 'Classic Collection', fur: 'Futuriste rare',
 };
 
 const mean = (a) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0);
@@ -60,15 +81,10 @@ export function setValue(setId, cards, thresholds = [20, 50]) {
   // reverse : la version holo des communes, peu communes et rares
   const rev = ['c', 'u', 'r'].flatMap((g) => groups[g] ?? []).map((c) => c.holo || c.normal);
   const avgRev = mean(rev);
-
-  // Trois emplacements « chance » : rare, reverse 1 (ACE SPEC), reverse 2 (illustrations, dorées, chromatiques)
-  const slots = [
-    { base: 'r', hits: ['dr', 'ur', 'shinyUr'] },
-    { base: 'rev', hits: ['ace'] },
-    { base: 'rev', hits: ['ir', 'sir', 'hr', 'shiny'] },
-  ];
+  const pack = packFor(setId);
+  const { slots } = pack;
   const odds = {};
-  let ev = 4 * avg('c') + 3 * avg('u');
+  let ev = pack.c * avg('c') + pack.u * avg('u');
   const pAtLeast = Object.fromEntries(thresholds.map((t) => [t, 1]));
   for (const slot of slots) {
     let rest = 1;
@@ -82,9 +98,9 @@ export function setValue(setId, cards, thresholds = [20, 50]) {
       v += p * avg(g);
       for (const t of thresholds) q[t] += p * groups[g].filter((c) => c.normal >= t).length / groups[g].length;
     }
-    const baseAvg = slot.base === 'rev' ? avgRev : avg('r');
+    const baseAvg = slot.base === 'rev' ? avgRev : avg(slot.base);
     v += Math.max(0, rest) * baseAvg;
-    const basePool = slot.base === 'rev' ? rev : (groups.r ?? []).map((c) => c.normal);
+    const basePool = slot.base === 'rev' ? rev : (groups[slot.base] ?? []).map((c) => c.normal);
     for (const t of thresholds) {
       if (basePool.length) q[t] += Math.max(0, rest) * basePool.filter((x) => x >= t).length / basePool.length;
       pAtLeast[t] *= 1 - q[t];
@@ -95,16 +111,17 @@ export function setValue(setId, cards, thresholds = [20, 50]) {
 
   // Les cartes qui font la valeur : chance par booster de tirer CETTE carte
   const chase = Object.entries(groups)
-    .flatMap(([g, list]) => list.map((c) => ({ ...c, g, p: (odds[g] ?? (g === 'r' ? 1 : 0)) / list.length })))
-    .filter((c) => c.p > 0 && ['dr', 'ur', 'ir', 'sir', 'hr', 'ace', 'shiny', 'shinyUr'].includes(c.g))
+    .flatMap(([g, list]) => list.map((c) => ({ ...c, g, p: (odds[g] ?? (g === 'pika' ? 1 : 0)) / list.length })))
+    .filter((c) => c.p > 0 && ['dr', 'ur', 'ir', 'sir', 'hr', 'ace', 'shiny', 'shinyUr', 'pika', 'cc', 'fur'].includes(c.g))
     .sort((a, b) => b.normal - a.normal)
     .slice(0, 5)
     .map((c) => ({ id: c.id, name: c.nameFr || c.name, rarity: LABELS[c.g], price: round(c.normal), oneIn: Math.round(1 / c.p) }));
 
-  const byRarity = ['c', 'u', 'r', 'dr', 'ur', 'ir', 'sir', 'hr', 'ace', 'shiny', 'shinyUr']
-    .filter((g) => has(g) && (['c', 'u', 'r'].includes(g) || odds[g]))
-    .map((g) => ({ label: LABELS[g], cards: groups[g].length, avg: round(avg(g)), oneIn: ['c', 'u', 'r'].includes(g) ? null : round(1 / odds[g], 0) }));
-  byRarity.splice(3, 0, { label: LABELS.rev, cards: rev.length, avg: round(avgRev), oneIn: null });
+  const always = ['c', 'u', 'r', 'pika'];
+  const byRarity = ['c', 'u', 'r', 'pika', 'dr', 'ur', 'ir', 'cc', 'sir', 'hr', 'fur', 'ace', 'shiny', 'shinyUr']
+    .filter((g) => has(g) && (always.includes(g) || odds[g]))
+    .map((g) => ({ label: LABELS[g], cards: groups[g].length, avg: round(avg(g)), oneIn: always.includes(g) ? null : round(1 / odds[g], 0) }));
+  if (slots.some((x) => x.base === 'rev')) byRarity.splice(3, 0, { label: LABELS.rev, cards: rev.length, avg: round(avgRev), oneIn: null });
 
   return {
     ev: round(ev),

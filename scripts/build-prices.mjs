@@ -231,7 +231,7 @@ export function formatOf(name) {
 // ---------- Rentabilité des extensions Écarlate et Violet / Méga-Évolution ----------
 const EV_SERIES = /^(Scarlet & Violet|Mega Evolution)$/;
 // Extensions spéciales dont la composition des boosters et les taux de tirage ne sont pas connus
-const EV_SKIP = new Set(['30th']);
+const EV_SKIP = new Set();
 async function buildProfitability(sealedType) {
   if (!cmGuide || !cmInfo || !cmSealed.length) return null;
   try {
@@ -240,11 +240,14 @@ async function buildProfitability(sealedType) {
     const bySet = new Map();
     for (const [id, c] of cmInfo.cards) {
       const set = cmInfo.sets.get(c.set);
-      if (!set || !EV_SERIES.test(set.serie) || EV_SKIP.has(c.set) || !c.cm) continue;
+      // les rééditions Classic Collection sont tirées dans les boosters 30 ans
+      const setKey = c.set === '30th-c' ? '30th' : c.set;
+      const rarity = c.set === '30th-c' ? 'Classic Collection' : c.rarity;
+      if (!set || !EV_SERIES.test(set.serie) || EV_SKIP.has(setKey) || !c.cm) continue;
       const g = cmGuide.get(c.cm);
       const normal = g?.trend || g?.avg || 0;
       const holo = g?.['trend-holo'] || g?.['avg-holo'] || 0;
-      (bySet.get(c.set) ?? bySet.set(c.set, []).get(c.set)).push({ id, name: c.name, nameFr: c.nameFr, rarity: c.rarity, normal, holo, exp: expOf.get(c.cm) });
+      (bySet.get(setKey) ?? bySet.set(setKey, []).get(setKey)).push({ id, name: c.name, nameFr: c.nameFr, rarity, normal, holo, exp: c.set === '30th-c' ? null : expOf.get(c.cm) });
     }
     const out = [];
     for (const [setId, cards] of bySet) {
@@ -253,7 +256,7 @@ async function buildProfitability(sealedType) {
       const count = new Map();
       for (const c of cards) if (c.exp) count.set(c.exp, (count.get(c.exp) ?? 0) + 1);
       const exp = [...count].sort((a, b) => b[1] - a[1])[0]?.[0];
-      if (!exp) continue;
+      if (!exp) { console.log(`  ${setId} écartée : extension Cardmarket introuvable`); continue; }
       const formats = {};
       for (const p of cmSealed) {
         if (p.idExpansion !== exp) continue;
@@ -269,9 +272,9 @@ async function buildProfitability(sealedType) {
       // garde-fou : un format à moins de 40 % ou plus de 300 % du prix d'un booster est une erreur de classement
       const ref = formats.booster?.perPack;
       if (ref) for (const k of Object.keys(formats)) if (k !== 'booster' && (formats[k].perPack < ref * 0.4 || formats[k].perPack > ref * 3)) delete formats[k];
-      if (!Object.keys(formats).length) continue;
+      if (!Object.keys(formats).length) { console.log(`  ${setId} écartée : aucun booster, display ou ETB trouvé (extension ${exp})`); continue; }
       const v = setValue(setId, cards);
-      if (v.priced < 20) continue;
+      if (v.priced < 20) { console.log(`  ${setId} écartée : ${v.priced} cartes cotées`); continue; }
       out.push({ id: setId, name: set.fr || set.en, en: set.en, release: set.release, ...v, formats });
     }
     out.sort((a, b) => (b.release ?? '').localeCompare(a.release ?? ''));
