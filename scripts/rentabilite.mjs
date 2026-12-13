@@ -193,7 +193,7 @@ export const BOX_MODELS = {
   ] },
 };
 
-const NOT_IN_PACKS = /serial|numbered|prize|championship|judge|winner|finalist|top \d|pre-?release|release event|store|treasure cup|regional|stamped|promo|event|tournament|celebration|anniversary|pirate foil|jolly roger|textured|reprint|1 of|\/\d{2,3}\b(?!.*\d{3}\/)|bonus pack/i;
+const NOT_IN_PACKS = /serial|numbered|prize|championship|judge|winner|finalist|top \d|pre-?release|release event|store|treasure cup|regional|stamped|promo|event|tournament|celebration|anniversary|pirate foil|jolly roger|textured|reprint|1 of \d|bonus pack/i;
 
 // cards : [{ id, name, rarity, price }] d'un set (prix en euros)
 export function boxValue(game, cards, thresholds = [20, 50]) {
