@@ -79,7 +79,7 @@ export const hashRegion = (gray, W, H, x, y, w, h) => hashGray128(grayResample(g
 // Plusieurs cadrages autour de la carte repérée (échelle et décalage), pour rattraper un repérage approximatif
 export function hashVariants(gray, W, H, rect) {
   const out = [];
-  for (const s of [0.92, 0.97, 1.02, 1.07]) {
+  for (const s of [0.84, 0.9, 0.96, 1.02, 1.08, 1.15]) {
     for (const dy of [-0.04, 0, 0.04]) {
       for (const dx of [-0.04, 0, 0.04]) {
         const w = rect.w * s, h = rect.h * s;

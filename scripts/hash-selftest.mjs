@@ -34,8 +34,9 @@ for (const [key, id] of pick) {
     const left = Math.round((W - meta.width) / 2 + (rnd() - 0.5) * 60), top = Math.round(H * 0.46 - meta.height / 2 + (rnd() - 0.5) * 60);
     const photo = await sharp({ create: { width: W, height: H, channels: 3, background: { r: Math.round(rnd() * 120), g: Math.round(rnd() * 120), b: Math.round(rnd() * 120) } } })
       .composite([{ input: card, left, top }]).jpeg({ quality: 55 }).toBuffer();
-    // repérage approximatif : ± 5 % en position et en taille
-    const R = { x: left + (rnd() - 0.5) * 0.1 * meta.width, y: top + (rnd() - 0.5) * 0.1 * meta.height, w: meta.width * (0.95 + rnd() * 0.1), h: meta.height * (0.95 + rnd() * 0.1) };
+    // repérage approximatif, comme le cadre de visée en direct : ± 8 % en position, ± 10 % en taille
+    const sc = 0.9 + rnd() * 0.2;
+    const R = { x: left + (rnd() - 0.5) * 0.16 * meta.width, y: top + (rnd() - 0.5) * 0.16 * meta.height, w: meta.width * sc, h: meta.height * sc };
     const m = 0.1;
     const ex = Math.max(0, Math.round(R.x - R.w * m)), ey = Math.max(0, Math.round(R.y - R.h * m));
     const ew = Math.min(W - ex, Math.round(R.w * (1 + 2 * m))), eh = Math.min(H - ey, Math.round(R.h * (1 + 2 * m)));
