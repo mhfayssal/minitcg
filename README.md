@@ -15,6 +15,12 @@ PWA perso pour suivre une collection Pokémon (FR / JP / CN), Gundam et Dragon B
 
 Connexion Google via Firebase (projet `minitcg-bb0b0`, offre gratuite Spark). Sans compte, le classeur reste sur l'appareil. Avec un compte, chaque carte est un document `users/{uid}/cards/{id}` dans Firestore, synchronisé en temps réel entre appareils (la modification la plus récente gagne). Les règles de sécurité sont dans `firestore.rules` : à coller dans la console Firebase, Firestore → Règles.
 
+## Partage et teams
+
+- **Lien public** (Accueil → bouton partager) : lecture seule, sans compte, désactivable. Les autres ne voient que `profiles/{uid}/cards`, une copie des cartes sans prix payé ni objectif.
+- **Image récap** : valeur, nombre de cartes et 3 plus belles cartes, au format Instagram.
+- **Teams** (5 max par personne, 30 membres max) : invitation par lien avec code secret, classement, classeurs des membres, « qui a quoi », échanges (wishlists croisées). L'accès est contrôlé par les règles Firestore (`firestore.rules`).
+
 ## Architecture
 
 - **Front** : HTML/JS vanilla dans `public/`, installable sur l'écran d'accueil, fonctionne hors-ligne.
