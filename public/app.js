@@ -1,5 +1,5 @@
 // Classeur — suivi de collection TCG, sans backend. Tout est stocké dans IndexedDB sur l'appareil.
-import { scanCard, thumbnail, rankByImage, LiveScanner, readCjkName, imageHashes } from './scan.js';
+import { scanCard, thumbnail, rankByImage, LiveScanner, readCjkName, imageHashes, scanPage } from './scan.js';
 import { buildIndex, searchIndex, isSure, MAYBE_D } from './phash.js';
 import { createSync, publicCard } from './sync.js';
 import * as social from './social.js';
@@ -2368,6 +2368,150 @@ $('#scan-file').onchange = (e) => {
   showView('add', { focus: false });
   onScan(f);
 };
+// ---------- Page de classeur ----------
+const GRIDS = { '3×3': [3, 3], '4×3': [4, 3], '4×4': [4, 4] };
+$('#page-open').onclick = () => {
+  const cur = prefs.pageGrid in GRIDS ? prefs.pageGrid : '3×3';
+  $('#sheet-body').innerHTML = `
+    <div class="sheet-inner"><div class="grabber"></div>
+      <h2>Scanner une page de classeur</h2>
+      <p class="hint">Pose la page à plat, sans reflet, et cadre-la en entier : l'appli découpe les pochettes et reconnaît chaque carte. Tu vérifies avant d'ajouter.</p>
+      <div class="seg grid-seg" role="radiogroup" aria-label="Format de la page">${Object.keys(GRIDS).map((g) => `<button data-grid="${g}" class="${g === cur ? 'on' : ''}" role="radio" aria-checked="${g === cur}">${g}</button>`).join('')}</div>
+      <p class="hint small">Colonnes × lignes : 3×3 pour 9 pochettes, 4×3 pour 12, 4×4 pour 16.</p>
+      <button class="btn foil wide" data-act="shoot">Prendre la photo</button>
+    </div>`;
+  const sheet = $('#sheet');
+  sheet.onclick = (e) => {
+    if (e.target === sheet) return sheet.close();
+    const g = e.target.closest('[data-grid]');
+    if (g) {
+      prefs.pageGrid = g.dataset.grid; savePrefs();
+      sheet.querySelectorAll('[data-grid]').forEach((b) => { b.classList.toggle('on', b === g); b.setAttribute('aria-checked', b === g); });
+    }
+    if (e.target.closest('[data-act=shoot]')) { sheet.close(); $('#page-input').click(); }
+  };
+  sheet.showModal();
+};
+$('#page-input').onchange = (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (f) onPageScan(f);
+};
+
+// Une carte prête à ranger, sans passer par la fiche (cote du catalogue, version normale)
+function cardFromRow(r) {
+  const src = SOURCES[r.key];
+  const card = {
+    uid: uid(), source: r.key, refId: r.refId, name: r.name, set: r.set, number: r.number,
+    img: String(r.img ?? '').replace(/\/low\.webp$/, '/high.webp'), rarity: r.rarity ?? '',
+    game: src.game, lang: r.key === 'pokemon-jp' ? prefs.asianLang || 'JP' : src.lang,
+    qty: 1, condition: 'NM', variant: src.kind === 'tcgdex' ? 'normal' : Object.keys(r.prices ?? {})[0] ?? 'Normal', addedAt: Date.now(), updatedAt: Date.now(),
+  };
+  const v = r.prices && (r.prices[card.variant] ?? Object.values(r.prices)[0]);
+  if (typeof v === 'number') card.price = { value: v, currency: idxCurrency(r.key), at: Date.now() };
+  return card;
+}
+
+async function resolvePocket(item) {
+  if (item.empty) return { rows: [], state: 'empty' };
+  let rows = await candidatesFor(item);
+  let state = rows.length === 1 ? 'sure' : rows.length ? 'maybe' : '';
+  if (!rows.length) { rows = findByName(item.text); if (rows.length) state = 'maybe'; }
+  if (!rows.length) {
+    const m = await matchImage(item.photo, item.rect);
+    rows = m.rows;
+    state = m.confident ? 'sure' : rows.length ? 'maybe' : 'unknown';
+  }
+  if (rows.length > 1) rows = await rankCandidates(rows, item);
+  return { rows: rows.slice(0, 8), state: state || 'unknown', promo: !rows.length && item.promos?.[0] ? item.promos[0] : null, thumbFull: item.thumb };
+}
+
+let page = null;
+async function onPageScan(file) {
+  const [cols, rows] = GRIDS[prefs.pageGrid] ?? GRIDS['3×3'];
+  page = { cols, cells: Array.from({ length: cols * rows }, (_, i) => ({ index: i, state: 'pending', rows: [], pick: 0 })), open: null };
+  renderPage();
+  $('#sheet').showModal();
+  await Promise.all(Object.keys(SOURCES).filter((k) => !SOURCES[k].sealed).map((k) => loadIndex(k).catch(() => null)));
+  loadHashIndex();
+  const pending = [];
+  try {
+    await scanPage(file, { cols, rows }, (item) => {
+      const cell = page.cells[item.index];
+      Object.assign(cell, { thumb: item.thumb, state: 'reading' });
+      renderPage();
+      pending.push(resolvePocket(item).then((r) => { Object.assign(cell, r, { pick: 0 }); renderPage(); }).catch(() => { cell.state = 'unknown'; renderPage(); }));
+    });
+    await Promise.all(pending);
+  } catch (e) {
+    toast(`Lecture impossible : ${e.message}`);
+  }
+  page.done = true;
+  renderPage();
+}
+
+const POCKET_LABEL = { pending: 'en attente', reading: 'lecture…', sure: 'reconnue', maybe: 'à vérifier', unknown: 'inconnue', empty: 'vide', skip: 'ignorée' };
+function renderPage() {
+  if (!page) return;
+  const chosen = page.cells.filter((c) => (c.state === 'sure' || c.state === 'maybe') && c.rows[c.pick]);
+  const left = page.cells.filter((c) => c.state === 'pending' || c.state === 'reading').length;
+  const open = page.open != null ? page.cells[page.open] : null;
+  $('#sheet-body').innerHTML = `
+    <div class="sheet-inner page-scan"><div class="grabber"></div>
+      <h2>Page de classeur</h2>
+      <p class="hint">${left ? `Lecture des pochettes… encore ${left}` : `${chosen.length} carte${chosen.length > 1 ? 's' : ''} à ajouter. Touche une pochette pour corriger.`}</p>
+      <div class="page-grid" style="--cols:${page.cols}">
+        ${page.cells.map((c) => {
+          const r = c.rows[c.pick];
+          return `<button class="pocket-scan ${c.state} ${page.open === c.index ? 'sel' : ''}" data-cell="${c.index}">
+            ${c.thumb ? `<img src="${c.thumb}" alt="">` : '<span class="ph"></span>'}
+            <span class="ps-state">${POCKET_LABEL[c.state]}</span>
+            ${r && c.state !== 'skip' ? `<span class="ps-name">${esc(r.name)}</span>` : ''}
+          </button>`;
+        }).join('')}
+      </div>
+      ${open && !open.rows.length && !open.promo && open.state !== 'empty' ? '' : ''}
+      ${open ? `<div class="page-pick">
+        <h3>Pochette ${open.index + 1}</h3>
+        ${open.promo ? `<p class="hint">Carte promo ${esc(open.promo.raw)} lue : elle n'est dans aucun catalogue gratuit.</p><button class="btn ghost wide" data-act="promo">L'ajouter à la main</button>` : ''}
+        ${open.rows.length ? `<ul class="rows">${open.rows.map((r, i) => `<li data-pick="${i}" class="${i === open.pick && open.state !== 'skip' ? 'on' : ''}">
+            ${r.img ? `<img class="thumb" src="${esc(r.img)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
+            <div class="meta"><div class="name">${esc(r.name)}</div><div class="sub">${esc(SOURCES[r.key]?.label ?? '')} · ${esc(r.set)} · ${esc(r.number)}</div></div>
+            <div class="amt">${rowPrice(r.key, r) ? eur(rowPrice(r.key, r)) : ''}</div></li>`).join('')}</ul>` : '<p class="hint">Aucune carte trouvée pour cette pochette.</p>'}
+        <div class="sheet-actions"><button class="btn ghost" data-act="skip">${open.state === 'skip' ? 'Reprendre' : 'Ignorer cette pochette'}</button><button class="btn ghost" data-act="search">Chercher à la main</button></div>
+      </div>` : ''}
+      <div class="sheet-actions">
+        <button class="btn ghost" data-act="close">Annuler</button>
+        <button class="btn foil" data-act="addall" ${chosen.length && !left ? '' : 'disabled'}>Ajouter ${chosen.length || ''} carte${chosen.length > 1 ? 's' : ''}</button>
+      </div>
+    </div>`;
+  const sheet = $('#sheet');
+  sheet.onclick = async (e) => {
+    const cellBtn = e.target.closest('[data-cell]');
+    if (cellBtn) { const i = Number(cellBtn.dataset.cell); page.open = page.open === i ? null : i; return renderPage(); }
+    const pick = e.target.closest('[data-pick]');
+    if (pick && open) { open.pick = Number(pick.dataset.pick); if (open.state === 'skip' || open.state === 'unknown') open.state = 'maybe'; return renderPage(); }
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'skip' && open) { open.state = open.state === 'skip' ? (open.rows.length ? 'maybe' : 'unknown') : 'skip'; return renderPage(); }
+    if (act === 'promo' && open?.promo) {
+      const p = open.promo;
+      open.state = 'skip';
+      sheet.close();
+      openForm({ card: { uid: uid(), source: 'manual', name: '', set: `Promo ${p.set}`, number: p.raw, img: open.thumbFull, game: 'Pokémon', lang: prefs.asianLang || 'CN', qty: 1, condition: 'NM', addedAt: Date.now() }, isNew: true });
+      return;
+    }
+    if (act === 'search' && open) { sheet.close(); page = null; showView('add'); $('#q').focus(); return; }
+    if (act === 'close') { sheet.close(); page = null; }
+    if (act === 'addall') {
+      for (const c of chosen) { const card = cardFromRow(c.rows[c.pick]); recordCardPoint(card); collection.push(card); }
+      await persist(); await snapshot(); renderAll();
+      buzz(30);
+      toast(`${chosen.length} carte${chosen.length > 1 ? 's' : ''} rangée${chosen.length > 1 ? 's' : ''} dans le classeur`);
+      sheet.close(); page = null;
+    }
+  };
+}
+
 $('#scan-input').onchange = (e) => {
   const f = e.target.files[0];
   e.target.value = '';
