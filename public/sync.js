@@ -147,7 +147,11 @@ export function createSync({ getCollection, getHistory, applyRemote, onState, pr
         ...upserts.map((u) => (b) => b.set(F.doc(db, 'users', user.uid, 'cards', u.card.uid), u.card)),
         ...deletes.map((id) => (b) => b.delete(F.doc(db, 'users', user.uid, 'cards', id))),
         // version publique, lue par le lien public et les teams
-        ...upserts.map((u) => (b) => b.set(F.doc(db, 'profiles', user.uid, 'cards', u.card.uid), project(byUid.get(u.card.uid) ?? u.card))),
+        ...upserts.map((u) => (b) => {
+          const pub = project(byUid.get(u.card.uid) ?? u.card);
+          const ref = F.doc(db, 'profiles', user.uid, 'cards', u.card.uid);
+          return pub ? b.set(ref, pub) : b.delete(ref);
+        }),
         ...deletes.map((id) => (b) => b.delete(F.doc(db, 'profiles', user.uid, 'cards', id))),
       ];
       for (let i = 0; i < ops.length; i += 400) {
@@ -184,7 +188,11 @@ export function createSync({ getCollection, getHistory, applyRemote, onState, pr
     const cards = getCollection();
     for (let i = 0; i < cards.length; i += 400) {
       const batch = F.writeBatch(db);
-      cards.slice(i, i + 400).forEach((c) => batch.set(F.doc(db, 'profiles', user.uid, 'cards', c.uid), project(c)));
+      cards.slice(i, i + 400).forEach((c) => {
+        const pub = project(c);
+        const ref = F.doc(db, 'profiles', user.uid, 'cards', c.uid);
+        if (pub) batch.set(ref, pub); else batch.delete(ref);
+      });
       await batch.commit();
     }
     await writeProfile({ projVersion: PROJ_VERSION });
