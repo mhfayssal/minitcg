@@ -3,6 +3,7 @@
 import { mkdir, readFile, readdir, writeFile, mkdtemp } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
+import { setValue, packsIn } from './rentabilite.mjs';
 import { tmpdir } from 'node:os';
 
 const OUT = new URL('../public/data/', import.meta.url);
@@ -109,6 +110,7 @@ export function buildTcgdex(cards, sets) {
 // La base open source de TCGdex donne, pour chaque carte, son identifiant Cardmarket : on croise les deux.
 const CM_GUIDE = 'https://downloads.s3.cardmarket.com/productCatalog/priceGuide/price_guide_6.json';
 const TCGDEX_REPO = 'https://github.com/tcgdex/cards-database.git';
+const CM_SINGLES = 'https://downloads.s3.cardmarket.com/productCatalog/productList/products_singles_6.json';
 const CM_SEALED = 'https://downloads.s3.cardmarket.com/productCatalog/productList/products_nonsingles_6.json';
 
 // Extrait l'identifiant Cardmarket d'un fichier de carte TCGdex (TypeScript, lu comme du texte).
@@ -130,23 +132,50 @@ async function walk(dir) {
 }
 
 // carte TCGdex (ex. « sv03.5-001 ») → identifiant produit Cardmarket
+// Nom traduit dans le bloc « name: { en: "…", fr: "…" } » (les apostrophes sont gardées)
+function nameIn(src, lang) {
+  const block = src.match(/^\tname:\s*\{([\s\S]*?)^\t\}/m)?.[1] ?? '';
+  const m = block.match(new RegExp(`\\b${lang}:\\s*(["'\`])((?:\\\\.|(?!\\1).)*)\\1`));
+  return m ? m[2].replace(/\\(.)/g, '$1') : '';
+}
+
 export async function tcgdexToCardmarket(dataDir) {
   const map = new Map();
   const setIds = new Map(); // chemin du dossier du set → id TCGdex
+  const sets = new Map(); // id TCGdex → { serie, release, en, fr }
+  const cards = new Map(); // id carte → { set, rarity, name }
   for (const file of await walk(dataDir)) {
     const src = await readFile(file, 'utf8');
     const folder = file.slice(0, -3);
     const id = src.match(/^\tid:\s*["']([^"']+)["']/m)?.[1];
-    if (id && /^\tcardCount:/m.test(src)) setIds.set(folder, id);
+    if (id && /^\tcardCount:/m.test(src)) {
+      setIds.set(folder, id);
+      const rel = folder.slice(dataDir.length + 1);
+      sets.set(id, {
+        serie: rel.includes('/') ? rel.split('/')[0] : '',
+        release: src.match(/releaseDate:\s*["']([^"']+)["']/)?.[1] ?? '',
+        en: nameIn(src, 'en'),
+        fr: nameIn(src, 'fr'),
+      });
+    }
   }
   for (const file of await walk(dataDir)) {
     const dir = file.slice(0, file.lastIndexOf('/'));
     const setId = setIds.get(dir);
     if (!setId) continue;
     const local = file.slice(dir.length + 1, -3);
-    const cm = cardmarketIdOf(await readFile(file, 'utf8'));
-    if (cm) map.set(`${setId}-${local}`, cm);
+    const src = await readFile(file, 'utf8');
+    const cm = cardmarketIdOf(src);
+    const cid = `${setId}-${local}`;
+    if (cm) map.set(cid, cm);
+    cards.set(cid, {
+      set: setId, cm,
+      rarity: src.match(/^\trarity:\s*["']([^"']+)["']/m)?.[1] ?? '',
+      name: nameIn(src, 'en'),
+      nameFr: nameIn(src, 'fr'),
+    });
   }
+  map.info = { sets, cards };
   return map;
 }
 
@@ -164,12 +193,15 @@ export function cardmarketPrices(g) {
 }
 
 let cmGuide = null;
+let cmInfo = null;
+let cmSealed = [];
 // Produits scellés Pokémon de Cardmarket (displays, ETB, coffrets…), cotés en euros
 async function buildCardmarketSealed() {
   if (!cmGuide) return [];
   try {
     const list = await getJson(CM_SEALED);
     const products = Array.isArray(list) ? list : list.products ?? [];
+    cmSealed = products;
     const rows = [];
     for (const p of products) {
       if (!p?.name || !isSealedName(`${p.name} ${p.categoryName ?? ''}`)) continue;
@@ -185,6 +217,57 @@ async function buildCardmarketSealed() {
   }
 }
 
+// ---------- Rentabilité des extensions Écarlate et Violet / Méga-Évolution ----------
+const EV_SERIES = /^(Scarlet & Violet|Mega Evolution)$/;
+async function buildProfitability(sealedType) {
+  if (!cmGuide || !cmInfo || !cmSealed.length) return null;
+  try {
+    const singles = await getJson(CM_SINGLES);
+    const expOf = new Map((Array.isArray(singles) ? singles : singles.products ?? []).map((p) => [p.idProduct, p.idExpansion]));
+    const bySet = new Map();
+    for (const [id, c] of cmInfo.cards) {
+      const set = cmInfo.sets.get(c.set);
+      if (!set || !EV_SERIES.test(set.serie) || !c.cm) continue;
+      const g = cmGuide.get(c.cm);
+      const normal = g?.trend || g?.avg || 0;
+      const holo = g?.['trend-holo'] || g?.['avg-holo'] || 0;
+      (bySet.get(c.set) ?? bySet.set(c.set, []).get(c.set)).push({ id, name: c.name, nameFr: c.nameFr, rarity: c.rarity, normal, holo, exp: expOf.get(c.cm) });
+    }
+    const out = [];
+    for (const [setId, cards] of bySet) {
+      const set = cmInfo.sets.get(setId);
+      // extension Cardmarket : celle de la majorité de ses cartes
+      const count = new Map();
+      for (const c of cards) if (c.exp) count.set(c.exp, (count.get(c.exp) ?? 0) + 1);
+      const exp = [...count].sort((a, b) => b[1] - a[1])[0]?.[0];
+      if (!exp) continue;
+      const formats = {};
+      for (const p of cmSealed) {
+        if (p.idExpansion !== exp) continue;
+        const type = sealedType(p.name, p.categoryName);
+        if (!['Booster', 'Display', 'ETB', 'Bundle'].includes(type) || /sleeved|code|case|half|mini|blister/i.test(p.name)) continue;
+        const g = cmGuide.get(p.idProduct);
+        const price = g?.trend || g?.avg || 0;
+        const packs = packsIn(p.name, type);
+        if (!(price > 0.5) || !packs) continue;
+        const per = price / packs;
+        const key = type === 'Booster' ? 'booster' : type === 'Display' ? 'display' : type === 'ETB' ? 'etb' : 'bundle';
+        if (!formats[key] || per < formats[key].perPack) formats[key] = { name: p.name, price: Math.round(price * 100) / 100, packs, perPack: Math.round(per * 100) / 100 };
+      }
+      if (!Object.keys(formats).length) continue;
+      const v = setValue(setId, cards);
+      if (v.priced < 20) continue;
+      out.push({ id: setId, name: set.fr || set.en, en: set.en, release: set.release, ...v, formats });
+    }
+    out.sort((a, b) => (b.release ?? '').localeCompare(a.release ?? ''));
+    console.log(`✔ Rentabilité : ${out.length} extensions (${out.map((x) => x.id).join(', ')})`);
+    return out;
+  } catch (e) {
+    console.warn(`⚠ Rentabilité indisponible : ${e.message}`);
+    return null;
+  }
+}
+
 async function loadCardmarket(meta) {
   try {
     let dir = process.env.TCGDEX_DB;
@@ -196,6 +279,7 @@ async function loadCardmarket(meta) {
     const [ids, guide] = await Promise.all([tcgdexToCardmarket(join(dir, 'data')), getJson(CM_GUIDE)]);
     const byProduct = new Map((guide.priceGuides ?? []).map((g) => [g.idProduct, g]));
     cmGuide = byProduct;
+    cmInfo = ids.info;
     meta.cardmarketUpdated = guide.createdAt ?? new Date().toISOString();
     console.log(`✔ Cardmarket : ${byProduct.size} prix, ${ids.size} cartes TCGdex reliées`);
     return (cardId) => cardmarketPrices(byProduct.get(ids.get(cardId)));
@@ -296,6 +380,8 @@ async function main() {
     console.log(`✔ ${game.label} (cat ${cat.categoryId}) : ${groups.length} sets, ${cards.length} cartes`);
   }
   await writeFile(new URL('sealed.json', OUT), JSON.stringify({ currency: 'EUR', cards: sealedRows }));
+  const ev = await buildProfitability(sealedType);
+  if (ev) await writeFile(new URL('ev.json', OUT), JSON.stringify({ updated: meta.cardmarketUpdated ?? meta.updated, sets: ev }));
   meta.games.sealed = { label: 'Scellé', cards: sealedRows.length };
   console.log(`✔ Scellé : ${sealedRows.length} produits au total`);
   await writeFile(new URL('meta.json', OUT), JSON.stringify(meta, null, 2));
