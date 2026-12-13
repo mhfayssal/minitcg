@@ -8,7 +8,7 @@ const CFG = {
 
 // Extrait les numéros de carte d'un texte OCR.
 // - Pokémon : "025/165", "182/165" (secrètes), "GG35/GG70" ignoré
-// - Codes Bandai : "GD01-001", "ST02-005" (Gundam), "FB01-139", "FS03-12" (DB Fusion World), "BT12-136" (DB Masters)
+// - Codes Bandai : "GD01-001", "ST02-005" (Gundam), "FB01-139", "FS03-12" (DB Fusion World), "BT12-136" (DB Masters), "OP01-120", "PRB01-001" (One Piece)
 export function parseNumbers(raw) {
   let text = String(raw ?? '').toUpperCase().replace(/[\\⁄∕／]/g, '/').replace(/(?<=\d)\s*[|](?=\s*\d)/g, '/');
   // corrige les confusions OCR (O→0, I/L→1) quand elles touchent des chiffres ; 2 passes pour "OO1"
@@ -29,8 +29,8 @@ export function parseNumbers(raw) {
   // préfixes Bandai connus uniquement : évite les faux positifs dans le texte japonais
   // la police étroite des cartes Gundam fait lire « 6D04-O35 », « GDO4-035 »… : on tolère ces confusions
   const digits = (x) => x.replace(/O|Q|D/g, '0').replace(/I|L|\|/g, '1').replace(/S/g, '5').replace(/B/g, '8');
-  const codeText = String(raw ?? '').toUpperCase().replace(/(?<![A-Z0-9])[6¢©C(€G]\s?[D0O](?=[0-9OQ][0-9OQIL]?\s*[-–—~_.]\s*[0-9OQ])/g, 'GD').replace(/(?<![A-Z0-9])5T(?=[0-9OQ])/g, 'ST');
-  for (const m of codeText.matchAll(/(?<![A-Z0-9])(GD|ST|BT|SD|EX|EB|TB|DB|FB|FS|FP|EXB|SB)\s?([0-9OQIL]{1,2})\s*[-–—~_.]\s*([0-9OQDILSB|]{2,3})(?![0-9](?<=(?:FB|FS|FP|BT|SD|EX|EB|TB|DB|EXB|SB)\S*))/g)) {
+  const codeText = String(raw ?? '').toUpperCase().replace(/(?<![A-Z0-9])[6¢©C(€G]\s?[D0O](?=[0-9OQ][0-9OQIL]?\s*[-–—~_.]\s*[0-9OQ])/g, 'GD').replace(/(?<![A-Z0-9])5T(?=[0-9OQ])/g, 'ST').replace(/(?<![A-Z0-9])[0Q]P(?=[0-9OQ][0-9OQIL]?\s*[-–—~_.])/g, 'OP');
+  for (const m of codeText.matchAll(/(?<![A-Z0-9])(GD|ST|BT|SD|EX|EB|TB|DB|FB|FS|FP|EXB|SB|OP|PRB)\s?([0-9OQIL]{1,2})\s*[-–—~_.]\s*([0-9OQDILSB|]{2,3})(?![0-9](?<=(?:FB|FS|FP|BT|SD|EX|EB|TB|DB|EXB|SB|OP|PRB)\S*))/g)) {
     // Gundam : toujours 3 chiffres ; les suivants viennent de la case de rareté collée au numéro
     const set = digits(m[2]), num = digits(/^(GD|ST)$/.test(m[1]) ? m[3].slice(0, 3) : m[3]);
     if (/^\d+$/.test(set) && /^\d+$/.test(num)) codes.push(`${m[1]}${set.padStart(2, '0')}-${num}`);
@@ -179,9 +179,9 @@ export async function rankByImage(photo, rect, candidates, max = 12) {
 const ZONES = [
   { y0: 0.74, y1: 1, x0: 0, x1: 0.6, adaptive: true, targetW: 1000, psm: '3' }, // bas gauche : Pokémon, Dragon Ball
   { y0: 0, y1: 0.12, x0: 0.45, x1: 1, adaptive: true, light: true, targetW: 1200, psm: '6' }, // haut droite : Gundam (texte blanc)
+  { y0: 0.74, y1: 1, x0: 0.4, x1: 1, adaptive: true, targetW: 1000, psm: '3' }, // bas droite : One Piece
   { y0: 0.76, y1: 1, adaptive: true, targetW: 1400, psm: '11' }, // bas complet
   { y0: 0, y1: 0.12, x0: 0.45, x1: 1, adaptive: true, light: true, targetW: 1200, psm: '11' },
-  { y0: 0.74, y1: 1, x0: 0.4, x1: 1, adaptive: true, targetW: 1000, psm: '3' },
   { y0: 0.74, y1: 1, x0: 0, x1: 0.6, targetW: 1600, psm: '11' },
 ];
 

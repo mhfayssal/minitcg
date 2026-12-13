@@ -138,3 +138,106 @@ export function packsIn(name, type) {
   if (m && Number(m[1]) > 1 && Number(m[1]) <= 48) return Number(m[1]);
   return { Booster: 1, Display: 36, ETB: 9, Bundle: 6, Blister: 3 }[type] ?? null;
 }
+
+// ---------- Autres jeux (cotes TCGplayer) : moyennes par display ----------
+// Les éditeurs ne publient pas les taux. Ce sont les moyennes relevées par les communautés sur des
+// ouvertures de displays : un ordre de grandeur, d'où l'étiquette « estimation grossière » dans l'appli.
+// Chaque groupe : nombre moyen de cartes par display, et la règle qui range une carte dedans (la première qui convient).
+const has = (re) => (c) => re.test(c.name);
+const rar = (...r) => (c) => r.includes(c.rarity);
+export const BOX_MODELS = {
+  'one-piece': { packs: 24, groups: [
+    { key: 'manga', label: 'Manga rare', perBox: 0.04, test: has(/\(Manga\)/i) },
+    { key: 'sp', label: 'SP', perBox: 0.17, test: has(/\(SP\)/) },
+    { key: 'tr', label: 'Treasure rare', perBox: 0.08, test: rar('TR') },
+    { key: 'super', label: 'Super alt art / dorée', perBox: 0.08, test: has(/super (leader )?alternate art|\(gold\)|red super/i) },
+    { key: 'secaa', label: 'Secrète alt art', perBox: 0.1, test: (c) => c.rarity === 'SEC' && /\((Alternate Art|Parallel)\)/i.test(c.name) },
+    { key: 'sec', label: 'Secrète', perBox: 0.6, test: rar('SEC') },
+    { key: 'aa', label: 'Alt art', perBox: 1.5, test: has(/\((Alternate Art|Parallel|Full Art)\)/i) },
+    { key: 'sr', label: 'Super rare', perBox: 5, test: rar('SR') },
+    { key: 'l', label: 'Leader', perBox: 4, test: rar('L') },
+    { key: 'r', label: 'Rare', perBox: 20, test: rar('R') },
+    { key: 'uc', label: 'Peu commune', perBox: 72, test: rar('UC') },
+    { key: 'c', label: 'Commune', perBox: 168, test: rar('C') },
+  ] },
+  gundam: { packs: 24, groups: [
+    { key: 'lrpp', label: 'LR++', perBox: 0.08, test: rar('LR++') },
+    { key: 'sp', label: 'SP', perBox: 0.17, test: has(/\(SP\)/) },
+    { key: 'link', label: 'Link rare', perBox: 4, test: has(/\(Link Rare\)/i) },
+    { key: 'plus', label: 'Alt art (+)', perBox: 2, test: (c) => /\+$/.test(c.rarity) },
+    { key: 'lr', label: 'Legend rare', perBox: 7, test: rar('Legend Rare') },
+    { key: 'r', label: 'Rare', perBox: 48, test: rar('Rare') },
+    { key: 'u', label: 'Peu commune', perBox: 72, test: rar('Uncommon') },
+    { key: 'c', label: 'Commune', perBox: 168, test: rar('Common') },
+  ] },
+  'dbs-fw': { packs: 24, groups: [
+    { key: 'god', label: 'Super alt art / dorée', perBox: 0.08, test: has(/super alternate art|\(gold\)/i) },
+    { key: 'scr', label: 'Secrète', perBox: 0.8, test: rar('SCR') },
+    { key: 'aa', label: 'Alt art', perBox: 2, test: has(/\(Alternate Art\)/i) },
+    { key: 'sr', label: 'Super rare', perBox: 6, test: rar('SR') },
+    { key: 'l', label: 'Leader', perBox: 2, test: rar('L') },
+    { key: 'r', label: 'Rare', perBox: 24, test: rar('R') },
+    { key: 'uc', label: 'Peu commune', perBox: 72, test: rar('UC') },
+    { key: 'c', label: 'Commune', perBox: 168, test: rar('C') },
+  ] },
+  'pokemon-jp': { packs: 30, groups: [
+    { key: 'mur', label: 'Mega ultra rare', perBox: 0.05, test: rar('Mega Ultra Rare', 'Mega Hyper Rare') },
+    { key: 'ur', label: 'Ultra rare (dorée)', perBox: 0.15, test: rar('Ultra Rare', 'Hyper Rare') },
+    { key: 'sar', label: 'Special art rare', perBox: 1, test: rar('Special Art Rare') },
+    { key: 'sr', label: 'Super rare', perBox: 1, test: rar('Super Rare') },
+    { key: 'ar', label: 'Art rare', perBox: 2, test: rar('Art Rare') },
+    { key: 'mirror', label: 'Reverse (mirror)', perBox: 30, test: has(/\((Mirror|.*Ball Pattern)/i) },
+    { key: 'rr', label: 'Double rare', perBox: 5, test: rar('Double Rare') },
+    { key: 'r', label: 'Rare', perBox: 24, test: rar('Rare') },
+    { key: 'u', label: 'Peu commune', perBox: 24, test: rar('Uncommon') },
+    { key: 'c', label: 'Commune', perBox: 90, test: rar('Common') },
+  ] },
+};
+
+const NOT_IN_PACKS = /serial|numbered|prize|championship|judge|winner|finalist|top \d|pre-?release|release event|store|treasure cup|regional|stamped|promo|event|tournament|celebration|anniversary|pirate foil|jolly roger|textured|reprint|1 of \d|bonus pack/i;
+
+// cards : [{ id, name, rarity, price }] d'un set (prix en euros)
+export function boxValue(game, cards, thresholds = [20, 50]) {
+  const model = BOX_MODELS[game];
+  const pools = new Map(model.groups.map((g) => [g.key, []]));
+  for (const c of cards) {
+    // cartes qui ne sortent pas des boosters (tournois, juges, numérotées, tampons…) ou prix aberrants
+    if (!(c.price > 0) || c.price > 2500 || NOT_IN_PACKS.test(c.name)) continue;
+    const g = model.groups.find((x) => x.test(c));
+    if (g) pools.get(g.key).push(c);
+  }
+  let box = 0;
+  const per = Object.fromEntries(thresholds.map((t) => [t, 0]));
+  const chase = [];
+  const byRarity = [];
+  for (const g of model.groups) {
+    const list = pools.get(g.key);
+    if (!list.length) continue;
+    const avg = mean(list.map((c) => c.price));
+    box += g.perBox * avg;
+    for (const t of thresholds) per[t] += g.perBox * list.filter((c) => c.price >= t).length / list.length;
+    // une carte précise : g.perBox / taille du groupe par display
+    for (const c of list) chase.push({ ...c, label: g.label, oneIn: Math.round(model.packs / (g.perBox / list.length)) });
+    byRarity.push({ label: g.label, cards: list.length, avg: round(avg), oneIn: g.perBox >= model.packs ? null : Math.max(1, Math.round(model.packs / g.perBox)) });
+  }
+  byRarity.reverse();
+  return {
+    ev: round(box / model.packs),
+    // chance d'au moins une carte au-dessus du seuil dans un booster (loi de Poisson)
+    hit: Object.fromEntries(thresholds.map((t) => [t, round(1 - Math.exp(-per[t] / model.packs), 4)])),
+    chase: chase.sort((a, b) => b.price - a.price).slice(0, 5).map((c) => ({ id: c.id, name: c.name, rarity: c.label, price: round(c.price), oneIn: c.oneIn })),
+    byRarity,
+    priced: [...pools.values()].reduce((a, l) => a + l.length, 0),
+    packs: model.packs,
+    rough: true,
+  };
+}
+
+// Format d'un produit scellé TCGplayer d'après son nom
+export function tpFormatOf(name) {
+  const n = String(name);
+  if (/\b(case|bundle|sleeved|blister|tin|collection|gift|premium|starter|deck|double pack|tournament|half|mini|set)\b/i.test(n)) return null;
+  if (/booster box|booster display|\bdisplay\b/i.test(n)) return 'display';
+  if (/booster pack$|booster$/i.test(n.trim())) return 'booster';
+  return null;
+}
