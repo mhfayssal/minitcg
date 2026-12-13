@@ -29,7 +29,9 @@ export function parseNumbers(raw) {
   // préfixes Bandai connus uniquement : évite les faux positifs dans le texte japonais
   // la police étroite des cartes Gundam fait lire « 6D04-O35 », « GDO4-035 »… : on tolère ces confusions
   const digits = (x) => x.replace(/O|Q|D/g, '0').replace(/I|L|\|/g, '1').replace(/S/g, '5').replace(/B/g, '8');
-  const codeText = String(raw ?? '').toUpperCase().replace(/(?<![A-Z0-9])[6¢©C(€G]\s?[D0O](?=[0-9OQ][0-9OQIL]?\s*[-–—~_.]\s*[0-9OQ])/g, 'GD').replace(/(?<![A-Z0-9])5T(?=[0-9OQ])/g, 'ST').replace(/(?<![A-Z0-9])[0Q]P(?=[0-9OQ][0-9OQIL]?\s*[-–—~_.])/g, 'OP');
+  const codeText = String(raw ?? '').toUpperCase()
+    // tiret perdu à la lecture : « 6004 035 », « GD04 035 » (numéro Gundam isolé sur sa ligne)
+    .replace(/(?<![A-Z0-9])([6G£€][D0O][0-9OQ][0-9OQIL])\s+([0-9OQ]{3})(?=[0O]{0,3}(?![0-9]))/g, (m, a, b) => `${a.replace(/^[£€]/, 'G')}-${b}`).replace(/(?<![A-Z0-9])[6¢©C(€G]\s?[D0O](?=[0-9OQ][0-9OQIL]?\s*[-–—~_.]\s*[0-9OQ])/g, 'GD').replace(/(?<![A-Z0-9])5T(?=[0-9OQ])/g, 'ST').replace(/(?<![A-Z0-9])[0Q]P(?=[0-9OQ][0-9OQIL]?\s*[-–—~_.])/g, 'OP');
   for (const m of codeText.matchAll(/(?<![A-Z0-9])(GD|ST|BT|SD|EX|EB|TB|DB|FB|FS|FP|EXB|SB|OP|PRB)\s?([0-9OQIL]{1,2})\s*[-–—~_.]\s*([0-9OQDILSB|]{2,3})(?![0-9](?<=(?:FB|FS|FP|BT|SD|EX|EB|TB|DB|EXB|SB|OP|PRB)\S*))/g)) {
     // Gundam : toujours 3 chiffres ; les suivants viennent de la case de rareté collée au numéro
     const set = digits(m[2]), num = digits(/^(GD|ST)$/.test(m[1]) ? m[3].slice(0, 3) : m[3]);
@@ -66,12 +68,94 @@ async function toBitmap(file) {
 
 const dims = (src) => ({ w: src.videoWidth || src.naturalWidth || src.width, h: src.videoHeight || src.naturalHeight || src.height });
 
+// Après binarisation : retire les taches trop petites pour être des caractères (grain, texture du tapis, poussière)
+// et les traits trop longs (bords de carte, cadres), qui perdent le moteur de lecture.
+function despeckle(d, W, H) {
+  const N = W * H;
+  const seen = new Uint8Array(N);
+  const stack = new Int32Array(N);
+  const minArea = Math.max(12, Math.round(N * 0.00004));
+  const minH = Math.max(6, Math.round(H * 0.03));
+  for (let start = 0; start < N; start++) {
+    if (seen[start] || d[start * 4] !== 0) continue;
+    let top = 0, area = 0, x0 = W, x1 = 0, y0 = H, y1 = 0;
+    stack[top++] = start; seen[start] = 1;
+    const comp = [];
+    while (top) {
+      const p = stack[--top];
+      comp.push(p); area++;
+      const x = p % W, y = (p / W) | 0;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (const q of [p - 1, p + 1, p - W, p + W]) {
+        if (q < 0 || q >= N || seen[q] || d[q * 4] !== 0) continue;
+        if ((q === p - 1 && x === 0) || (q === p + 1 && x === W - 1)) continue;
+        seen[q] = 1; stack[top++] = q;
+      }
+    }
+    const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+    // un tiret est bas mais large : on le garde
+    if (area < minArea || (bh < minH && bw < bh * 1.2) || bw > W * 0.35 || bh > H * 0.6) {
+      for (const p of comp) d[p * 4] = d[p * 4 + 1] = d[p * 4 + 2] = 255;
+    }
+  }
+}
+
+// Sur une zone binarisée : isole la ligne de caractères la plus fournie (même hauteur, même alignement)
+// et la renvoie seule, à une taille confortable pour le moteur. Le numéro se lit bien mieux sans le décor autour.
+export function textLine(canvas) {
+  const W = canvas.width, H = canvas.height;
+  const d = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+  const N = W * H, seen = new Uint8Array(N), stack = new Int32Array(N), boxes = [];
+  for (let start = 0; start < N; start++) {
+    if (seen[start] || d[start * 4] !== 0) continue;
+    let top = 0, x0 = W, x1 = 0, y0 = H, y1 = 0;
+    stack[top++] = start; seen[start] = 1;
+    while (top) {
+      const p = stack[--top], x = p % W, y = (p / W) | 0;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (const q of [p - 1, p + 1, p - W, p + W]) {
+        if (q < 0 || q >= N || seen[q] || d[q * 4] !== 0) continue;
+        if ((q === p - 1 && x === 0) || (q === p + 1 && x === W - 1)) continue;
+        seen[q] = 1; stack[top++] = q;
+      }
+    }
+    const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+    if (bh >= H * 0.05 && bh <= H * 0.45 && bw <= bh * 2.5) boxes.push({ x0, x1, y0, y1, h: bh, cy: (y0 + y1) / 2 });
+  }
+  // regroupe les caractères alignés (centre vertical proche, hauteur proche, espacement raisonnable)
+  let best = null;
+  for (const b of boxes) {
+    const row = boxes.filter((o) => Math.abs(o.cy - b.cy) < b.h * 0.35 && o.h > b.h * 0.6 && o.h < b.h * 1.6).sort((a, c) => a.x0 - c.x0);
+    // coupe la rangée aux grands trous
+    let run = [row[0]];
+    for (let i = 1; i < row.length; i++) {
+      if (row[i].x0 - row[i - 1].x1 > b.h * 1.5) { if (!best || run.length > best.length) best = run; run = []; }
+      run.push(row[i]);
+    }
+    if (!best || run.length > best.length) best = run;
+  }
+  if (!best || best.length < 4) return null;
+  const x0 = Math.min(...best.map((b) => b.x0)), x1 = Math.max(...best.map((b) => b.x1));
+  const y0 = Math.min(...best.map((b) => b.y0)), y1 = Math.max(...best.map((b) => b.y1));
+  const h = y1 - y0 + 1, pad = Math.round(h * 0.4);
+  const scale = Math.min(2, 48 / h); // caractères d'environ 48 px de haut
+  const sx = Math.max(0, x0 - pad), sy = Math.max(0, y0 - pad);
+  const sw = Math.min(W - sx, x1 - x0 + 1 + 2 * pad), sh = Math.min(H - sy, h + 2 * pad);
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(sw * scale)); c.height = Math.max(1, Math.round(sh * scale));
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  return c;
+}
+
 // Recadre (fractions de la zone `rect`, en pixels de la source), agrandit, passe en niveaux de gris contrastés.
-function prepare(bmp, { y0 = 0, y1 = 1, x0 = 0, x1 = 1, targetW = 1400, rect, adaptive = false, light = false } = {}) {
+export function prepare(bmp, { y0 = 0, y1 = 1, x0 = 0, x1 = 1, targetW = 1400, rect, adaptive = false, light = false } = {}) {
   const { w, h } = dims(bmp);
   const R = rect ?? { x: 0, y: 0, w, h };
-  const sx = Math.round(R.x + R.w * x0), sw = Math.round(R.w * (x1 - x0));
-  const sy = Math.round(R.y + R.h * y0), sh = Math.round(R.h * (y1 - y0));
+  // les zones peuvent déborder du cadre détecté (bord de carte mal repéré) : on reste dans l'image
+  const sx = Math.max(0, Math.round(R.x + R.w * x0)), sw = Math.min(w - sx, Math.round(R.w * (x1 - x0)));
+  const sy = Math.max(0, Math.round(R.y + R.h * y0)), sh = Math.min(h - sy, Math.round(R.h * (y1 - y0)));
   const scale = Math.min(4, targetW / sw);
   const c = document.createElement('canvas');
   c.width = Math.round(sw * scale);
@@ -117,6 +201,7 @@ function prepare(bmp, { y0 = 0, y1 = 1, x0 = 0, x1 = 1, targetW = 1400, rect, ad
         d[i] = d[i + 1] = d[i + 2] = v;
       }
     }
+    if (light) despeckle(d, W, H); // texte clair sur fond sombre : grain et texture du fond très présents
   } else {
     for (let i = 0, j = 0; i < d.length; i += 4, j++) {
       const v = ((g[j] - min) * 255) / span;
@@ -178,10 +263,10 @@ export async function rankByImage(photo, rect, candidates, max = 12) {
 // Zones où sont imprimés les numéros, en fractions de la carte (cadre du scanner ou carte détectée sur la photo).
 const ZONES = [
   { y0: 0.74, y1: 1, x0: 0, x1: 0.6, adaptive: true, targetW: 1000, psm: '3' }, // bas gauche : Pokémon, Dragon Ball
-  { y0: 0, y1: 0.12, x0: 0.45, x1: 1, adaptive: true, light: true, targetW: 1200, psm: '6' }, // haut droite : Gundam (texte blanc)
+  { y0: -0.07, y1: 0.12, x0: 0.45, x1: 1.03, adaptive: true, light: true, targetW: 1200, psm: '6' }, // haut droite : Gundam (texte blanc)
   { y0: 0.74, y1: 1, x0: 0.4, x1: 1, adaptive: true, targetW: 1000, psm: '3' }, // bas droite : One Piece
   { y0: 0.76, y1: 1, adaptive: true, targetW: 1400, psm: '11' }, // bas complet
-  { y0: 0, y1: 0.12, x0: 0.45, x1: 1, adaptive: true, light: true, targetW: 1200, psm: '11' },
+  { y0: -0.07, y1: 0.12, x0: 0.45, x1: 1.03, adaptive: true, light: true, targetW: 1200, psm: '11' },
   { y0: 0.74, y1: 1, x0: 0, x1: 0.6, targetW: 1600, psm: '11' },
 ];
 
@@ -261,6 +346,40 @@ async function getWorker() {
   return workerP;
 }
 
+// ---------- Nom en japonais ou en chinois ----------
+// Chargés seulement quand le numéro reste illisible (environ 2 Mo par langue, gardés ensuite par le navigateur).
+const cjkWorkers = {};
+function cjkWorker(lang) {
+  if (!cjkWorkers[lang]) {
+    cjkWorkers[lang] = (async () => {
+      if (!globalThis.Tesseract) await loadScript(CFG.script);
+      const { langPath, ...opts } = CFG.workerOptions ?? {};
+      return globalThis.Tesseract.createWorker(lang, 1, { ...opts, ...(CFG.cjkLangPath ? { langPath: CFG.cjkLangPath } : {}) });
+    })().catch((e) => { delete cjkWorkers[lang]; throw e; });
+  }
+  return cjkWorkers[lang];
+}
+const KANA = /[\u3040-\u30ff]/g;
+// Le nom est imprimé en haut de la carte : bande du haut de la carte repérée (ou du cadre), sinon haut de la photo.
+export async function readCjkName(src, rect, prefer = 'jpn') {
+  const zones = rect
+    ? [{ rect, y0: 0.02, y1: 0.13, x0: 0.04, x1: 0.78, targetW: 1000 }, { rect, y0: 0, y1: 0.2, targetW: 1200 }]
+    : [{ y0: 0.05, y1: 0.5, targetW: 1400 }];
+  const order = prefer === 'chi_tra' ? ['chi_tra', 'jpn'] : ['jpn', 'chi_tra'];
+  let out = '';
+  for (const lang of order) {
+    const w = await cjkWorker(lang);
+    for (const z of zones) {
+      await w.setParameters({ tessedit_pageseg_mode: '6' });
+      out += `\n${(await w.recognize(prepare(src, z))).data.text}`;
+    }
+    // des kana : c'est du japonais, inutile d'essayer le chinois (et inversement)
+    const kana = (out.match(KANA) ?? []).length;
+    if (lang === 'jpn' ? kana >= 2 : /[\u4e00-\u9fff]{2}/.test(out)) break;
+  }
+  return out;
+}
+
 // Lit la photo : d'abord le bas de la carte (où sont les numéros), puis la carte entière si besoin.
 export async function scanCard(file, onProgress) {
   progressCb = onProgress;
@@ -296,13 +415,27 @@ export async function scanCard(file, onProgress) {
     if (slab) break;
   }
   for (const { crop, psm } of slab ? passes.slice(0, 4) : passes) {
-    await worker.setParameters({ tessedit_pageseg_mode: psm });
-    const { data } = await worker.recognize(prepare(bmp, crop));
-    text += `\n${data.text}`;
+    text += `\n${await readZone(worker, prepare(bmp, crop), psm, crop.adaptive)}`;
     const found = parseNumbers(text);
-    if (found.pokemon.length || found.codes.length || found.promos.length) return { ...found, text, thumb, slab };
+    if (found.pokemon.length || found.codes.length || found.promos.length) return { ...found, text, thumb, slab, ...(found.promos.length && !found.pokemon.length && !found.codes.length ? { photo: bmp, rect: card ?? undefined } : {}) };
   }
   return { ...parseNumbers(text), text, thumb, photo: bmp, rect: card ?? undefined, live: !!card, slab };
+}
+
+// Lit une zone ; si rien d'exploitable n'en sort, relit sa ligne de caractères isolée (zones binarisées seulement)
+async function readZone(worker, canvas, psm, adaptive) {
+  await worker.setParameters({ tessedit_pageseg_mode: psm });
+  const { data } = await worker.recognize(canvas);
+  let text = data.text;
+  const f = parseNumbers(text);
+  if (adaptive && !f.pokemon.length && !f.codes.length && !f.promos.length) {
+    const line = textLine(canvas);
+    if (line) {
+      await worker.setParameters({ tessedit_pageseg_mode: '7' });
+      text += `\n${(await worker.recognize(line)).data.text}`;
+    }
+  }
+  return text;
 }
 
 // ---------- Scan en direct ----------
@@ -419,9 +552,8 @@ export class LiveScanner {
       tries++;
       // alterne plusieurs zones : bas gauche (Pokémon, Dragon Ball), bas complet (Gundam), bande plus haute
       const band = ZONES[tries % ZONES.length];
-      await this.worker.setParameters({ tessedit_pageseg_mode: band.psm });
       const crop = prepare(this.video, { ...band, rect });
-      const { data } = await this.worker.recognize(crop);
+      const data = { text: await readZone(this.worker, crop, band.psm, band.adaptive) };
       if (!this.running) return;
       const found = parseNumbers(data.text);
       const key = found.pokemon[0]?.raw ?? found.codes[0] ?? found.promos[0]?.raw ?? '';
@@ -467,6 +599,19 @@ export class LiveScanner {
           if (this.slabSeen === `${slab.name}|${slab.number}`) return this.finish(parseNumbers(dl.text), dl.text, rect);
           this.slabSeen = `${slab.name}|${slab.number}`;
         }
+      }
+      // toujours rien : le nom en japonais ou en chinois, en haut du cadre
+      if (!this.cjkTried && tries >= 14 && this.onNameText) {
+        this.cjkTried = true;
+        this.onStatus?.('Lecture du nom japonais ou chinois…');
+        const c = document.createElement('canvas');
+        c.width = Math.round(rect.w); c.height = Math.round(rect.h);
+        c.getContext('2d').drawImage(this.video, rect.x, rect.y, rect.w, rect.h, 0, 0, c.width, c.height);
+        try {
+          const t = await readCjkName(c, { x: 0, y: 0, w: c.width, h: c.height }, this.cjkPrefer);
+          if (!this.running) return;
+          if (this.onNameText(t, true)) return this.finish(parseNumbers(t), t, rect);
+        } catch {}
       }
       // pas de numéro après ~10 lectures : on tente le nom sur la carte entière
       if (!nameTried && tries >= 10) {

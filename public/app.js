@@ -1,5 +1,5 @@
 // Classeur — suivi de collection TCG, sans backend. Tout est stocké dans IndexedDB sur l'appareil.
-import { scanCard, thumbnail, rankByImage, LiveScanner } from './scan.js';
+import { scanCard, thumbnail, rankByImage, LiveScanner, readCjkName } from './scan.js';
 import { createSync, publicCard } from './sync.js';
 import * as social from './social.js';
 
@@ -1255,6 +1255,39 @@ function findByName(text) {
   return hits.filter((h) => h.len === best).slice(0, 40).map((h) => h.row);
 }
 
+// Nom japonais ou chinois lu par l'OCR (souvent incomplet : « カイ リ ») comparé aux noms des catalogues JP et CN.
+// Score = part des paires de caractères du nom retrouvées dans le texte lu.
+const CJK = /[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9f]/;
+const bigrams = (s) => { const out = []; for (let i = 0; i < s.length - 1; i++) out.push(s.slice(i, i + 2)); return out; };
+function findCjkName(text) {
+  const read = String(text ?? '').replace(/[^\u3040-\u30ff\u3400-\u9fff\uff66-\uff9fー]/g, '');
+  if (read.length < 2) return [];
+  const have = new Set(bigrams(read));
+  const hits = [];
+  for (const key of ['pokemon-jp', 'pokemon-cn']) {
+    const idx = idxLoaded[key];
+    if (!idx) continue;
+    for (const r of idx.cards) {
+      const names = [r[1], ...String(r[6] ?? '').split(' · ')].filter((n) => CJK.test(n ?? ''))
+        .map((n) => n.replace(/ex$|V(MAX|STAR)?$|GX$/i, '').replace(/[^\u3040-\u30ff\u3400-\u9fff\uff66-\uff9fー]/g, ''));
+      let best = 0;
+      for (const n of names) {
+        if (n.length < 2) continue;
+        if (read.includes(n)) { best = Math.max(best, 1 + n.length / 100); continue; }
+        const bg = bigrams(n);
+        let score = bg.filter((b) => have.has(b)).length / bg.length;
+        // noms chinois : un caractère mal lu casse deux paires ; on compte aussi les caractères retrouvés
+        if (!/[\u3040-\u30ff]/.test(n)) score = Math.max(score, 0.9 * [...n].filter((ch) => read.includes(ch)).length / n.length - 0.15);
+        if (n.length >= 3 && score > best) best = score;
+      }
+      if (best >= 0.5) hits.push({ best, row: rowFromIndex(key, r) });
+    }
+  }
+  hits.sort((a, b) => b.best - a.best);
+  const top = hits[0]?.best ?? 0;
+  return hits.filter((h) => h.best >= top - 0.01).slice(0, 40).map((h) => h.row);
+}
+
 async function candidatesFor(res) {
   const rows = [];
   for (const { n, total } of res.pokemon) {
@@ -1336,6 +1369,16 @@ async function handleScanResult(res) {
   if (!rows.length) {
     await Promise.all(Object.keys(SOURCES).filter((k) => !SOURCES[k].sealed).map((k) => loadIndex(k).catch(() => null)));
     rows = findByName(res.text);
+    if (!rows.length) rows = findCjkName(res.text);
+    // dernier recours : lire le nom imprimé en japonais ou en chinois (modèle chargé à la demande)
+    if (!rows.length && res.photo && !(res.pokemon.length || res.codes.length || res.promos?.length)) {
+      status.textContent = 'Numéro illisible : lecture du nom japonais ou chinois…';
+      try {
+        const t = await readCjkName(res.photo, res.rect, prefs.asianLang === 'CN' ? 'chi_tra' : 'jpn');
+        rows = findCjkName(t);
+        res.text += `\n${t}`;
+      } catch {}
+    }
     byName = rows.length > 0;
   }
   rows = await rankCandidates(rows, res);
@@ -1343,10 +1386,20 @@ async function handleScanResult(res) {
   if (rows.length === 1 && !byName) { status.textContent = `Numéro ${read} lu.`; renderResults(rows, true); return addFromResult(rows[0]); }
   if (!rows.length && res.promos?.length) {
     const p = res.promos[0];
-    status.textContent = `Carte promo ${p.raw} lue. Les promos asiatiques ne sont dans aucun catalogue gratuit : la fiche est pré-remplie, ajoute le nom.`;
+    // le nom : celui d'une carte connue qui ressemble au nom lu en chinois ou japonais, sinon rien
+    let name = '';
+    if (res.photo) {
+      status.textContent = `Carte promo ${p.raw} lue. Lecture du nom…`;
+      try {
+        await Promise.all(['pokemon-jp', 'pokemon-cn'].map((k) => loadIndex(k).catch(() => null)));
+        const named = findCjkName(await readCjkName(res.photo, res.rect, prefs.asianLang === 'JP' ? 'jpn' : 'chi_tra'));
+        if (named.length) name = String(named[0].name).replace(/\s*-\s*\d.*$/, '');
+      } catch {}
+    }
+    status.textContent = `Carte promo ${p.raw} lue. Les promos asiatiques ne sont dans aucun catalogue gratuit : la fiche est pré-remplie${name ? '' : ', ajoute le nom'}.`;
     $('#results').innerHTML = '';
     return openForm({
-      card: { uid: uid(), source: 'manual', name: '', set: `Promo ${p.set}`, number: p.raw, img: lastScanThumb, game: 'Pokémon', lang: prefs.asianLang || 'CN', qty: 1, condition: 'NM', addedAt: Date.now() },
+      card: { uid: uid(), source: 'manual', name, set: `Promo ${p.set}`, number: p.raw, img: lastScanThumb, game: 'Pokémon', lang: prefs.asianLang || 'CN', qty: 1, condition: 'NM', addedAt: Date.now() },
       isNew: true,
     });
   }
@@ -1447,7 +1500,8 @@ async function openScanner() {
       await handleScanResult(res);
     },
   });
-  live.onNameText = (text) => findByName(text).length > 0;
+  live.onNameText = (text, cjk) => (cjk ? findCjkName(text) : findByName(text)).length > 0;
+  live.cjkPrefer = prefs.asianLang === 'CN' ? 'chi_tra' : 'jpn';
   try {
     await live.start();
     $('#scan-torch').classList.toggle('hidden', !live.canTorch);

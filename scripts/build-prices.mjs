@@ -195,6 +195,8 @@ export function cardmarketPrices(g) {
 
 let cmGuide = null;
 let tcgdexDir = null;
+// identifiant TCGplayer d'une carte japonaise → son nom en japonais (pour la reconnaissance du nom imprimé)
+export const jaNames = new Map();
 let cmInfo = null;
 let cmSealed = [];
 // Produits scellés Pokémon de Cardmarket (displays, ETB, coffrets…), cotés en euros
@@ -307,15 +309,18 @@ export async function buildChineseCatalog(jpByProduct, usdToEur, dir = tcgdexDir
       sets.set(f.slice(0, -3), { id, name: nameIn(src, 'zh-tw') || nameIn(src, 'ja') || id, official: Number(src.match(/official:\s*(\d+)/)?.[1] ?? 0) });
     }
     const rows = [];
+    jaNames.clear();
     for (const f of files) {
       const dir = f.slice(0, f.lastIndexOf('/'));
       const set = sets.get(dir);
       if (!set) continue;
       const src = await readFile(f, 'utf8');
       const zh = nameIn(src, 'zh-tw');
+      const tp = Number(src.match(/tcgplayer:\s*(\d+)/)?.[1] ?? 0) || null;
+      const ja = nameIn(src, 'ja');
+      if (tp && ja && jpByProduct.has(tp)) jaNames.set(tp, ja);
       if (!zh) continue;
       const local = f.slice(dir.length + 1, -3);
-      const tp = Number(src.match(/tcgplayer:\s*(\d+)/)?.[1] ?? 0) || null;
       const cmId = Number(src.match(/cardmarket:\s*(\d+)/)?.[1] ?? 0) || null;
       const g = cmId ? cmGuide?.get(cmId) : null;
       const jp = tp ? jpByProduct.get(tp) : null;
@@ -498,6 +503,18 @@ async function main() {
   }
   await writeFile(new URL('sealed.json', OUT), JSON.stringify({ currency: 'EUR', cards: sealedRows }));
   const cn = await buildChineseCatalog(jpByProduct, meta.usdToEur);
+  if (jaNames.size) {
+    // ajoute le nom japonais aux cartes du catalogue JP (champ alias), puis réécrit le fichier
+    const file = new URL('pokemon-jp.json', OUT);
+    const jp = JSON.parse(await readFile(file, 'utf8'));
+    let n = 0;
+    for (const r of jp.cards) {
+      const ja = jaNames.get(r[0]);
+      if (ja) { r[6] = r[6] ? `${r[6]} · ${ja}` : ja; n++; }
+    }
+    await writeFile(file, JSON.stringify(jp));
+    console.log(`✔ Noms japonais ajoutés à ${n} cartes JP`);
+  }
   if (cn.length) {
     await writeFile(new URL('pokemon-cn.json', OUT), JSON.stringify({ currency: 'EUR', cards: cn }));
     meta.games['pokemon-cn'] = { label: 'Pokémon CN', cards: cn.length, priced: cn.filter((r) => r[5].normal).length };
