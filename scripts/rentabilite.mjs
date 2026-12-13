@@ -193,12 +193,15 @@ export const BOX_MODELS = {
   ] },
 };
 
+const NOT_IN_PACKS = /serial|numbered|prize|championship|judge|winner|finalist|top \d|pre-?release|release event|store|treasure cup|regional|stamped|promo|event|tournament|celebration|anniversary|pirate foil|jolly roger|textured|reprint|1 of|\/\d{2,3}\b(?!.*\d{3}\/)|bonus pack/i;
+
 // cards : [{ id, name, rarity, price }] d'un set (prix en euros)
 export function boxValue(game, cards, thresholds = [20, 50]) {
   const model = BOX_MODELS[game];
   const pools = new Map(model.groups.map((g) => [g.key, []]));
   for (const c of cards) {
-    if (!(c.price > 0)) continue;
+    // cartes qui ne sortent pas des boosters (tournois, juges, numérotées, tampons…) ou prix aberrants
+    if (!(c.price > 0) || c.price > 2500 || NOT_IN_PACKS.test(c.name)) continue;
     const g = model.groups.find((x) => x.test(c));
     if (g) pools.get(g.key).push(c);
   }
