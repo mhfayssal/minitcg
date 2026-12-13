@@ -80,8 +80,8 @@ export const hashRegion = (gray, W, H, x, y, w, h) => hashGray128(grayResample(g
 export function hashVariants(gray, W, H, rect) {
   const out = [];
   for (const s of [0.84, 0.9, 0.96, 1.02, 1.08, 1.15]) {
-    for (const dy of [-0.04, 0, 0.04]) {
-      for (const dx of [-0.04, 0, 0.04]) {
+    for (const dy of [-0.08, -0.04, 0, 0.04, 0.08]) {
+      for (const dx of [-0.08, -0.04, 0, 0.04, 0.08]) {
         const w = rect.w * s, h = rect.h * s;
         out.push(hashRegion(gray, W, H, rect.x + (rect.w - w) / 2 + dx * rect.w, rect.y + (rect.h - h) / 2 + dy * rect.h, w, h));
       }

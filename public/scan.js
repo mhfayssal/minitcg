@@ -354,7 +354,7 @@ export function imageHashes(src, rect) {
   const { w, h } = dims(src);
   const R = rect ?? { x: w * 0.06, y: h * 0.06, w: w * 0.88, h: h * 0.88 };
   // marge autour de la carte, pour pouvoir décaler et agrandir le cadrage
-  const m = 0.1;
+  const m = 0.16;
   const ex = Math.max(0, R.x - R.w * m), ey = Math.max(0, R.y - R.h * m);
   const ew = Math.min(w - ex, R.w * (1 + 2 * m)), eh = Math.min(h - ey, R.h * (1 + 2 * m));
   // réduction par étapes (÷ 2) pour moyenner proprement, puis 256 px de large

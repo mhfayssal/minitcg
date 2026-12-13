@@ -37,7 +37,7 @@ for (const [key, id] of pick) {
     // repérage approximatif, comme le cadre de visée en direct : ± 8 % en position, ± 10 % en taille
     const sc = 0.9 + rnd() * 0.2;
     const R = { x: left + (rnd() - 0.5) * 0.16 * meta.width, y: top + (rnd() - 0.5) * 0.16 * meta.height, w: meta.width * sc, h: meta.height * sc };
-    const m = 0.1;
+    const m = 0.16;
     const ex = Math.max(0, Math.round(R.x - R.w * m)), ey = Math.max(0, Math.round(R.y - R.h * m));
     const ew = Math.min(W - ex, Math.round(R.w * (1 + 2 * m))), eh = Math.min(H - ey, Math.round(R.h * (1 + 2 * m)));
     const { data: px, info } = await sharp(photo).extract({ left: ex, top: ey, width: ew, height: eh }).resize({ width: 256 }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
