@@ -260,6 +260,16 @@ async function buildProfitability(sealedType) {
       out.push({ id: setId, name: set.fr || set.en, en: set.en, release: set.release, ...v, formats });
     }
     out.sort((a, b) => (b.release ?? '').localeCompare(a.release ?? ''));
+    // pour vérifier le classement des produits : tous les scellés d'une extension
+    const dbg = out.find((x) => x.id === 'sv10');
+    if (dbg) {
+      const exp = [...cmInfo.cards.values()].find((c) => c.set === 'sv10' && c.cm && expOf.get(c.cm))?.cm;
+      const e = expOf.get(exp);
+      for (const p of cmSealed.filter((q) => q.idExpansion === e)) {
+        const g = cmGuide.get(p.idProduct);
+        console.log(`   [sv10] ${p.name} | ${p.categoryName} | ${sealedType(p.name, p.categoryName)} | ${g?.trend ?? '-'}`);
+      }
+    }
     console.log(`✔ Rentabilité : ${out.length} extensions (${out.map((x) => x.id).join(', ')})`);
     return out;
   } catch (e) {

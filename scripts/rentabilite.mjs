@@ -116,7 +116,8 @@ export function setValue(setId, cards, thresholds = [20, 50]) {
 
 // Nombre de boosters dans un produit scellé
 export function packsIn(name, type) {
-  const m = String(name).match(/(\d+)\s*(?:booster|pack)/i);
-  if (m && Number(m[1]) > 1) return Number(m[1]);
+  // « 36 Booster Packs », « Booster Box (18) »… mais pas « 151 Booster » (nom de l'extension)
+  const m = String(name).match(/\b(\d{1,2})\s*(?:x\s*)?(?:booster|pack)s?\b/i) ?? String(name).match(/\((\d{1,2})\)/);
+  if (m && Number(m[1]) > 1 && Number(m[1]) <= 48) return Number(m[1]);
   return { Booster: 1, Display: 36, ETB: 9, Bundle: 6, Blister: 3 }[type] ?? null;
 }
