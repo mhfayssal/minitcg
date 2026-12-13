@@ -35,7 +35,7 @@ async function getJson(url, tries = 3) {
 
 const ext = (p, name) => p.extendedData?.find((e) => e.name === name)?.value ?? '';
 
-export function buildGame(groups, productsByGroup, pricesByGroup) {
+export function buildGame(groups, productsByGroup, pricesByGroup, sealed = null) {
   const cards = [];
   for (const g of groups) {
     const prices = new Map();
@@ -48,12 +48,34 @@ export function buildGame(groups, productsByGroup, pricesByGroup) {
     }
     for (const p of productsByGroup.get(g.groupId) ?? []) {
       const number = ext(p, 'Number');
-      if (!number) continue; // on garde les cartes, pas le scellé (boosters, displays…)
+      if (!number) { // scellé : boosters, displays, coffrets… (à part, seulement s'il a un prix)
+        const pr = prices.get(p.productId);
+        if (sealed && pr && isSealedName(p.name)) sealed.push({ id: p.productId, name: p.name, set: g.name, prices: pr });
+        continue;
+      }
       // Format compact : [id, nom, set, numéro, rareté, {variante: prix USD}, nom FR, image, code du set]
       cards.push([p.productId, p.name, g.name, number, ext(p, 'Rarity'), prices.get(p.productId) ?? {}, '', '', (g.abbreviation ?? '').toUpperCase()]);
     }
   }
   return cards;
+}
+
+// Ce qui n'est pas du scellé : accessoires, codes en ligne, cartes jumbo…
+const NOT_SEALED = /sleeve|binder|portfolio|playmat|deck ?box|album|toploader|dice|coin|figure|plush|pin\b|code card|online code|jumbo|oversize|storage|accessor|card case|stamp|poster|art print/i;
+export const isSealedName = (n) => !NOT_SEALED.test(n);
+
+// Type de produit, pour l'affichage et le filtre
+export function sealedType(name, category = '') {
+  const t = `${name} ${category}`;
+  if (/elite trainer|\betb\b/i.test(t)) return 'ETB';
+  if (/display|booster box|\bbox\b.*booster|booster.*\bbox\b|36 packs?|30 packs?|24 packs?/i.test(t)) return 'Display';
+  if (/blister/i.test(t)) return 'Blister';
+  if (/tin\b|tins\b|pokéball tin/i.test(t)) return 'Tin';
+  if (/bundle|booster bundle/i.test(t)) return 'Bundle';
+  if (/starter|theme deck|deck\b|trial|battle/i.test(t)) return 'Deck';
+  if (/booster|pack\b/i.test(t)) return 'Booster';
+  if (/collection|coffret|box|premium|gift|case/i.test(t)) return 'Coffret';
+  return 'Scellé';
 }
 
 async function fetchUsdToEur() {
@@ -87,6 +109,7 @@ export function buildTcgdex(cards, sets) {
 // La base open source de TCGdex donne, pour chaque carte, son identifiant Cardmarket : on croise les deux.
 const CM_GUIDE = 'https://downloads.s3.cardmarket.com/productCatalog/priceGuide/price_guide_6.json';
 const TCGDEX_REPO = 'https://github.com/tcgdex/cards-database.git';
+const CM_SEALED = 'https://downloads.s3.cardmarket.com/productCatalog/productList/products_nonsingles_6.json';
 
 // Extrait l'identifiant Cardmarket d'un fichier de carte TCGdex (TypeScript, lu comme du texte).
 // Priorité au thirdParty de la carte, sinon à la première variante (la version normale).
@@ -140,6 +163,28 @@ export function cardmarketPrices(g) {
   return { prices, trend: [r2(g.avg7), r2(g.avg30), r2(g['avg7-holo']), r2(g['avg30-holo'])] };
 }
 
+let cmGuide = null;
+// Produits scellés Pokémon de Cardmarket (displays, ETB, coffrets…), cotés en euros
+async function buildCardmarketSealed() {
+  if (!cmGuide) return [];
+  try {
+    const list = await getJson(CM_SEALED);
+    const products = Array.isArray(list) ? list : list.products ?? [];
+    const rows = [];
+    for (const p of products) {
+      if (!p?.name || !isSealedName(`${p.name} ${p.categoryName ?? ''}`)) continue;
+      const pr = cardmarketPrices(cmGuide.get(p.idProduct));
+      if (!pr?.prices.normal) continue;
+      rows.push([`cm-${p.idProduct}`, p.name, p.categoryName ?? 'Pokémon', sealedType(p.name, p.categoryName), 'pokemon', { normal: pr.prices.normal }, '', '', '', pr.trend.slice(0, 2)]);
+    }
+    console.log(`✔ Scellé Pokémon (Cardmarket) : ${rows.length} produits sur ${products.length}`);
+    return rows;
+  } catch (e) {
+    console.warn(`⚠ Scellé Cardmarket indisponible : ${e.message}`);
+    return [];
+  }
+}
+
 async function loadCardmarket(meta) {
   try {
     let dir = process.env.TCGDEX_DB;
@@ -150,6 +195,7 @@ async function loadCardmarket(meta) {
     }
     const [ids, guide] = await Promise.all([tcgdexToCardmarket(join(dir, 'data')), getJson(CM_GUIDE)]);
     const byProduct = new Map((guide.priceGuides ?? []).map((g) => [g.idProduct, g]));
+    cmGuide = byProduct;
     meta.cardmarketUpdated = guide.createdAt ?? new Date().toISOString();
     console.log(`✔ Cardmarket : ${byProduct.size} prix, ${ids.size} cartes TCGdex reliées`);
     return (cardId) => cardmarketPrices(byProduct.get(ids.get(cardId)));
@@ -216,6 +262,8 @@ async function main() {
     }
   }
   const { results: categories } = await getJson(`${BASE}/categories`);
+  // Format commun : [id, nom, set ou catégorie, type, jeu, {normal: prix €}, '', image, '', [moy. 7 j, moy. 30 j]]
+  const sealedRows = await buildCardmarketSealed();
 
   for (const game of GAMES) {
     const cat = categories.find((c) => game.match.test(c.name) || game.match.test(c.displayName ?? ''));
@@ -235,12 +283,21 @@ async function main() {
       pricesByGroup.set(g.groupId, price.results ?? []);
       await sleep(DELAY_MS);
     }
-    const cards = buildGame(groups, productsByGroup, pricesByGroup);
+    const sealed = [];
+    const cards = buildGame(groups, productsByGroup, pricesByGroup, sealed);
+    for (const x of sealed) {
+      const usd = x.prices.Normal ?? Object.values(x.prices)[0];
+      sealedRows.push([`tp-${x.id}`, x.name, x.set, sealedType(x.name), game.key, { normal: Math.round(usd * meta.usdToEur * 100) / 100 }, '', `tp:${x.id}`, '', null]);
+    }
+    console.log(`  + ${sealed.length} produits scellés`);
     if (game.key === 'pokemon-jp') for (const r of cards) r[6] = enToFr.get(baseName(r[1])) ?? '';
     await writeFile(new URL(`${game.key}.json`, OUT), JSON.stringify({ currency: 'USD', cards }));
     meta.games[game.key] = { label: game.label, categoryId: cat.categoryId, cards: cards.length };
     console.log(`✔ ${game.label} (cat ${cat.categoryId}) : ${groups.length} sets, ${cards.length} cartes`);
   }
+  await writeFile(new URL('sealed.json', OUT), JSON.stringify({ currency: 'EUR', cards: sealedRows }));
+  meta.games.sealed = { label: 'Scellé', cards: sealedRows.length };
+  console.log(`✔ Scellé : ${sealedRows.length} produits au total`);
   await writeFile(new URL('meta.json', OUT), JSON.stringify(meta, null, 2));
 }
 

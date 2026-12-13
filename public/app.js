@@ -31,6 +31,7 @@ const SOURCES = {
   gundam: { label: 'Gundam', game: 'Gundam', lang: 'EN', kind: 'index' },
   'dbs-fw': { label: 'DB Fusion World', game: 'Dragon Ball', lang: 'EN', kind: 'index' },
   'dbs-masters': { label: 'DB Masters', game: 'Dragon Ball', lang: 'EN', kind: 'index' },
+  sealed: { label: 'Scellé', game: 'Pokémon', lang: 'FR', kind: 'index', sealed: true },
 };
 const GAMES = ['Pokémon', 'Gundam', 'Dragon Ball', 'Autre'];
 const GAME_COLOR = { 'Pokémon': 'var(--g-pokemon)', Gundam: 'var(--g-gundam)', 'Dragon Ball': 'var(--g-db)', Autre: 'var(--g-autre)' };
@@ -39,6 +40,9 @@ const CONDITIONS = ['NM', 'EX', 'GD', 'LP', 'PL'];
 // ---------- Cartes gradées ----------
 const GRADERS = ['PSA', 'CGC', 'BGS', 'PCA', 'Collect Aura', 'SGC', 'Autre'];
 const GRADES = ['10', '9.5', '9', '8.5', '8', '7.5', '7', '6.5', '6', '5.5', '5', '4.5', '4', '3.5', '3', '2.5', '2', '1.5', '1', 'Authentique'];
+// ---------- Scellé ----------
+const isSealed = (c) => c?.source === 'sealed';
+const SEALED_GAME = { pokemon: ['Pokémon', 'FR'], 'pokemon-jp': ['Pokémon', 'JP'], gundam: ['Gundam', 'EN'], 'dbs-fw': ['Dragon Ball', 'EN'], 'dbs-masters': ['Dragon Ball', 'EN'] };
 const isGraded = (c) => !!c?.grading || c?.condition === 'Gradée';
 const gradeText = (c) => {
   const g = c?.grading;
@@ -187,7 +191,7 @@ async function refreshPrices({ silent = false } = {}) {
       for (const c of items) {
         const pm = byId.get(c.refId);
         const v = pm && (pm[c.variant] ?? Object.values(pm)[0]);
-        if (typeof v === 'number') { c.price = { value: v, currency: 'USD', at: Date.now() }; ok++; } else ko++;
+        if (typeof v === 'number') { c.price = { value: v, currency: idxCurrency(key), at: Date.now() }; ok++; } else ko++;
       }
     } catch (e) { ko += items.length; status.textContent = e.message; }
   }
@@ -230,6 +234,9 @@ async function refreshPrices({ silent = false } = {}) {
 
 // ---------- Visuel d'une carte ----------
 function cardEl(c, { holo = false, cls = '' } = {}) {
+  if (isSealed(c) && !c.img) {
+    return `<div class="tcg sealed-box ${cls}"><div class="box-art"><span class="box-type">${esc(c.number || 'Scellé')}</span><span class="box-name">${esc(c.name)}</span></div></div>`;
+  }
   const inner = c.img
     ? `<img src="${esc(c.img)}" alt="${esc(c.name)}" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg',textContent:this.alt}))">`
     : `<div class="noimg">${esc(c.name)}</div>`;
@@ -444,12 +451,12 @@ function renderBinder() {
   if (prefs.binderMode === 'sets') return renderSets();
   if (prefs.binderMode === 'sold') return renderSold();
   const mine = owned();
-  const games = ['Tous', ...GAMES.filter((g) => mine.some((c) => (c.game || 'Autre') === g)), ...(mine.some(isGraded) ? ['Gradées'] : [])];
+  const games = ['Tous', ...GAMES.filter((g) => mine.some((c) => (c.game || 'Autre') === g)), ...(mine.some(isGraded) ? ['Gradées'] : []), ...(mine.some(isSealed) ? ['Scellé'] : [])];
   if (!games.includes(gameFilter)) gameFilter = 'Tous';
   $('#filters').innerHTML = games.map((g) => `<button data-g="${esc(g)}" class="${g === gameFilter ? 'on' : ''}">${esc(g)}</button>`).join('');
 
   const q = norm($('#filter-text').value).split(/\s+/).filter(Boolean);
-  const items = mine.filter((c) => (gameFilter === 'Tous' || (gameFilter === 'Gradées' ? isGraded(c) : (c.game || 'Autre') === gameFilter))
+  const items = mine.filter((c) => (gameFilter === 'Tous' || (gameFilter === 'Gradées' ? isGraded(c) : gameFilter === 'Scellé' ? isSealed(c) : (c.game || 'Autre') === gameFilter))
     && q.every((t) => norm(`${c.name} ${c.set} ${c.number} ${c.lang} ${isGraded(c) ? gradeText(c) : ''}`).includes(t)));
   const sort = $('#sort').value;
   const by = {
@@ -517,10 +524,11 @@ const rowPrice = (key, r) => rowEur(key, r[5]);
 
 async function buildSets() {
   const mine = owned();
-  const sources = [...new Set(mine.map((c) => c.source))].filter((sKey) => SOURCES[sKey]);
+  const sources = [...new Set(mine.map((c) => c.source))].filter((sKey) => SOURCES[sKey] && !SOURCES[sKey].sealed);
   await Promise.all(sources.map((sKey) => loadIndex(sKey).catch(() => null)));
   const groups = new Map();
   for (const c of mine) {
+    if (isSealed(c)) continue; // les collections ne concernent que les cartes
     const cat = catalogOf(idxLoaded[c.source]);
     const row = cat?.byRef.get(c.refId);
     const name = row ? row[2] : (c.set || 'Sans extension');
@@ -697,6 +705,12 @@ function renderAll() {
 
 // ---------- Fiche carte ----------
 function marketLink(c) {
+  if (isSealed(c)) {
+    const q = encodeURIComponent(c.name);
+    return String(c.refId).startsWith('cm-')
+      ? `<a href="https://www.cardmarket.com/fr/Pokemon/Products/Search?searchString=${q}" target="_blank" rel="noopener">Voir sur Cardmarket</a>`
+      : `<a href="https://www.tcgplayer.com/search/all/product?q=${q}" target="_blank" rel="noopener">Voir sur TCGplayer</a>`;
+  }
   const q = encodeURIComponent(`${c.name} ${c.number ?? ''}`.trim());
   if (c.source === 'pokemon-fr' || c.source === 'pokemon-en' || (c.source === 'manual' && c.game === 'Pokémon')) {
     return `<a href="https://www.cardmarket.com/fr/Pokemon/Products/Search?searchString=${encodeURIComponent(c.name)}" target="_blank" rel="noopener">Voir sur Cardmarket</a>`;
@@ -747,7 +761,7 @@ function marketHtml(c, row) {
       <div><span class="${delta == null ? '' : delta >= 0 ? 'up' : 'down'}">${delta == null ? '—' : pct(delta)}</span><small>cote vs 30 jours</small></div></div>`;
 }
 async function fillMarket(c) {
-  if (!['pokemon-fr', 'pokemon-en'].includes(c.source)) return;
+  if (!['pokemon-fr', 'pokemon-en', 'sealed'].includes(c.source)) return;
   try {
     const row = catalogOf(await loadIndex(c.source))?.byRef.get(c.refId);
     const el = $('#sheet-market');
@@ -778,6 +792,7 @@ function gradedLinks(c) {
   return `<a href="https://www.ebay.fr/sch/i.html?_nkw=${q}&LH_Sold=1&LH_Complete=1" target="_blank" rel="noopener">Ventes eBay ${esc(gradeText(c))}</a>${cert}`;
 }
 
+const sealedSub = (c) => `${esc(c.number || 'Scellé')} · ${esc(c.lang)}${c.set && c.set !== c.number && !/^pok[eé]mon /i.test(c.set) ? ` · ${esc(c.set)}` : ''}${c.qty > 1 ? ` · ${c.qty} exemplaires` : ''}`;
 function openSheet(c) {
   if (c.list === 'sold') return openSoldSheet(c);
   const wish = c.list === 'wish';
@@ -790,7 +805,7 @@ function openSheet(c) {
       ${cardEl(c, { holo: true, cls: 'big-card' })}
       <div class="sheet-title">
         <h2>${esc(c.name)}</h2>
-        <p>${esc(c.set)}${c.number ? ` · n° ${esc(c.number)}` : ''} · ${esc(c.lang)} · ${isGraded(c) ? `<b class="grade-chip ${c.grading?.grade === '10' ? 'ten' : ''}">${esc(gradeText(c))}</b>${c.grading?.cert ? ` · certificat ${esc(c.grading.cert)}` : ''}` : esc(c.condition)}${c.qty > 1 ? ` · ${c.qty} exemplaires` : ''}</p>
+        <p>${isSealed(c) ? sealedSub(c) : `${esc(c.set)}${c.number ? ` · n° ${esc(c.number)}` : ''} · ${esc(c.lang)} · ${isGraded(c) ? `<b class="grade-chip ${c.grading?.grade === '10' ? 'ten' : ''}">${esc(gradeText(c))}</b>${c.grading?.cert ? ` · certificat ${esc(c.grading.cert)}` : ''}` : esc(c.condition)}${c.qty > 1 ? ` · ${c.qty} exemplaires` : ''}`}</p>
       </div>
       <div class="stat-row">
         <div><span>${value ? eur(value) : '—'}</span><small>${costLabel(c)}</small></div>
@@ -961,13 +976,14 @@ function openForm({ card, isNew, variants = [], title }) {
     <div class="grid2">
       <label class="field">Quantité
         <div class="stepper"><button type="button" data-step="-1" aria-label="Moins">−</button><input name="qty" inputmode="numeric" value="${card.qty || 1}"><button type="button" data-step="1" aria-label="Plus">+</button></div></label>
-      <label class="field" id="cond-field" ${isGraded(card) ? 'hidden' : ''}>État<select name="condition">${opts(CONDITIONS, CONDITIONS.includes(card.condition) ? card.condition : 'NM')}</select></label>
+      ${isSealed(card) ? `<label class="field">Langue<select name="lang">${opts(LANGS, card.lang || 'FR')}</select></label>` : ''}
+      <label class="field" id="cond-field" ${isGraded(card) || isSealed(card) ? 'hidden' : ''}>État<select name="condition">${opts(CONDITIONS, CONDITIONS.includes(card.condition) ? card.condition : 'NM')}</select></label>
       ${variants.length > 1 ? `<label class="field">Version<select name="variant">${opts(variants, card.variant)}</select></label>` : ''}
       <label class="field">Payé l'unité (€)<input name="buyPrice" inputmode="decimal" value="${val(card.buyPrice)}" placeholder="facultatif"></label>
       ${wish || isNew ? `<label class="field">Objectif wishlist (€)<input name="target" inputmode="decimal" value="${val(card.target)}" placeholder="prix visé"></label>` : ''}
       <label class="field"><span id="manual-label">${isGraded(card) ? 'Cote gradée (€)' : 'Cote manuelle (€)'}</span><input name="manualPrice" inputmode="decimal" value="${val(card.manualPrice)}" placeholder="${isGraded(card) ? 'prix d’une vente récente' : manual ? 'ta propre estimation' : 'remplace la cote'}"></label>
     </div>
-    <div class="grading ${isGraded(card) ? 'on' : ''}">
+    <div class="grading ${isGraded(card) ? 'on' : ''}" ${isSealed(card) ? 'hidden' : ''}>
       <label class="switch"><span><strong>Carte gradée</strong><br><span class="hint">PSA, CGC, BGS, PCA…</span></span><input type="checkbox" name="graded" ${isGraded(card) ? 'checked' : ''}></label>
       <div class="grid2 grading-fields">
         <label class="field">Société<select name="gradeCo">${opts(GRADERS, card.grading?.co || 'PSA')}</select></label>
@@ -1015,6 +1031,7 @@ function openForm({ card, isNew, variants = [], title }) {
     } else if (action === 'ok' || action === 'wish') {
       const f = new FormData($('#dlg-form'));
       for (const k of ['name', 'game', 'lang', 'set', 'number', 'img', 'condition', 'variant']) if (f.has(k)) card[k] = f.get(k);
+      if (isSealed(card)) card.condition = 'Scellé';
       if (manual && !card.name) card.name = 'Carte sans nom';
       card.qty = Math.max(1, parseInt(f.get('qty'), 10) || 1);
       card.buyPrice = num(f.get('buyPrice'));
@@ -1030,7 +1047,7 @@ function openForm({ card, isNew, variants = [], title }) {
       if (isNew) card.list = action === 'wish' ? 'wish' : undefined;
       if (card.prices) {
         const v = card.prices[card.variant] ?? Object.values(card.prices)[0];
-        if (typeof v === 'number') card.price = { value: v, currency: 'USD', at: Date.now() };
+        if (typeof v === 'number') card.price = { value: v, currency: idxCurrency(card.source), at: Date.now() };
         delete card.prices;
       }
       if (card._full) { card.price = tcgdexPrice(card._full, card.variant) ?? card.price; delete card._full; }
@@ -1059,7 +1076,7 @@ function renderSources() {
 }
 
 function rowFromIndex(key, r) {
-  const img = r[7] ? `${r[7]}/low.webp` : SOURCES[key].kind === 'tcgdex' ? '' : tcgImg(r[0]);
+  const img = String(r[7] ?? '').startsWith('tp:') ? tcgImg(r[7].slice(3)) : r[7] ? `${r[7]}/low.webp` : SOURCES[key].kind === 'tcgdex' || SOURCES[key].sealed ? '' : tcgImg(r[0]);
   return { key, refId: r[0], name: r[1], set: r[2], number: r[3], rarity: r[4], prices: r[5], img, abbr: r[8] ?? '', trend: r[9] ?? null };
 }
 
@@ -1132,7 +1149,9 @@ function renderResults(rows, withSource = false) {
     return `<li data-i="${i}" class="${r.best ? 'best' : ''}">
       ${r.img ? `<img class="thumb" loading="lazy" src="${esc(r.img)}" alt="">` : '<div class="thumb"></div>'}
       <div class="meta">${r.best ? '<span class="best-tag">La plus ressemblante</span>' : ''}<div class="name">${esc(r.name)}</div>
-      <div class="sub">${withSource ? `${esc(SOURCES[r.key].label)} · ` : ''}${esc(r.set)} · ${esc(r.number)}${r.rarity ? ` · ${esc(r.rarity)}` : ''}</div></div>
+      <div class="sub">${SOURCES[r.key].sealed
+        ? `Scellé · ${esc(r.number)} · ${esc((SEALED_GAME[r.rarity] ?? ['']).join(' ').replace('Pokémon FR', 'Pokémon'))}${r.set && !/^pok[eé]mon /i.test(r.set) ? ` · ${esc(r.set)}` : ''}`
+        : `${withSource ? `${esc(SOURCES[r.key].label)} · ` : ''}${esc(r.set)} · ${esc(r.number)}${r.rarity ? ` · ${esc(r.rarity)}` : ''}`}</div></div>
       <div class="amt">${p ? eur(p) : ''}${have ? '<small class="hint">déjà au classeur</small>' : ''}</div>
     </li>`;
   }).join('');
@@ -1158,6 +1177,10 @@ async function addFromResult(r) {
       card._full = full;
     } catch {}
     $('#search-status').textContent = '';
+  } else if (src.sealed) {
+    const [game, lang] = SEALED_GAME[r.rarity] ?? ['Autre', 'FR'];
+    Object.assign(card, { game, lang, condition: 'Scellé', variant: 'normal', prices: r.prices, kindLabel: r.number });
+    card.rarity = '';
   } else {
     variants = Object.keys(r.prices ?? {});
     card.variant = variants[0] ?? 'Normal';
@@ -1202,7 +1225,7 @@ function findByName(text) {
   const hits = [];
   for (const key of Object.keys(SOURCES)) {
     const idx = idxLoaded[key];
-    if (!idx) continue;
+    if (!idx || SOURCES[key].sealed) continue;
     for (const r of idx.cards) {
       const n = norm(String(r[1]).replace(/\s*[-–(\[].*$/, '')).replace(/[^a-z0-9]+/g, ' ').trim();
       if (n.length >= 4 && t.includes(` ${n} `)) hits.push({ len: n.length, row: rowFromIndex(key, r) });
@@ -1271,7 +1294,7 @@ async function handleScanResult(res) {
   const read = [...res.pokemon.map((p) => p.raw), ...res.codes].join(', ');
   let byName = false;
   if (!rows.length) {
-    await Promise.all(Object.keys(SOURCES).map((k) => loadIndex(k).catch(() => null)));
+    await Promise.all(Object.keys(SOURCES).filter((k) => !SOURCES[k].sealed).map((k) => loadIndex(k).catch(() => null)));
     rows = findByName(res.text);
     byName = rows.length > 0;
   }
@@ -1325,7 +1348,7 @@ async function openScanner() {
   dlg.classList.remove('done');
   dlg.showModal();
   // catalogues préchargés pendant que la caméra démarre (recherche instantanée ensuite)
-  Object.keys(SOURCES).forEach((k) => loadIndex(k).catch(() => {}));
+  Object.keys(SOURCES).filter((k) => !SOURCES[k].sealed).forEach((k) => loadIndex(k).catch(() => {}));
   live = new LiveScanner($('#scan-video'), {
     getFrameRect: frameRectInVideo,
     onStatus: (t) => { hint.textContent = t; },
@@ -1799,8 +1822,9 @@ async function renderTeam(force = false) {
       <div id="team-tab"><p class="hint">Chargement des classeurs…</p></div>
       <button class="btn ghost wide" id="team-leave">${team.owner === sync.user.uid ? 'Supprimer la team' : 'Quitter la team'}</button>
       ${team.owner === sync.user.uid ? '<button class="btn ghost wide" id="team-newcode">Désactiver l’ancien lien d’invitation</button>' : ''}`
-    : `<div class="panel" style="text-align:center"><h2>Pas encore de team</h2><p class="hint">Crée-en une et envoie le lien d'invitation à tes amis. Pour en rejoindre une, ouvre le lien qu'on t'a envoyé.</p>
-      <button class="btn foil wide" data-new="1">Créer une team</button></div>`}`;
+    : `<div class="panel" style="text-align:center"><h2>Pas encore de team</h2><p class="hint">Crée-en une et envoie le lien d'invitation à tes amis. Pour en rejoindre une, ouvre le lien qu'on t'a envoyé ou colle-le ici.</p>
+      <button class="btn foil wide" data-new="1">Créer une team</button></div>`}
+    <button class="btn ghost wide" id="team-paste">Rejoindre avec un lien</button>`;
   $('#team-chips').onclick = (e) => {
     const b = e.target.closest('[data-tid]');
     if (!b) return;
@@ -1808,11 +1832,13 @@ async function renderTeam(force = false) {
     teamState.sel = b.dataset.tid; renderTeam();
   };
   body.querySelector('[data-new]')?.addEventListener('click', createTeamFlow);
+  $('#team-paste').onclick = openPasteJoin;
   if (!team) return;
   $('#team-tabs').onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) { teamState.tab = b.dataset.t; renderTeam(); } };
   $('#team-invite').onclick = () => {
     const url = social.inviteUrl(team);
-    if (navigator.share) navigator.share({ title: `Rejoins la team ${team.name}`, text: `Rejoins ma team « ${team.name} » sur Classeur`, url }).catch(() => {});
+    const text = `Rejoins ma team « ${team.name} » sur Classeur. Ouvre le lien dans Chrome ou Safari (pas dans Snapchat ni Insta) :`;
+    if (navigator.share) navigator.share({ title: `Rejoins la team ${team.name}`, text, url }).catch(() => {});
     else copyText(url, 'Lien d’invitation copié');
   };
   $('#team-leave').onclick = async () => {
@@ -1912,42 +1938,102 @@ async function createTeamFlow() {
 }
 
 // ---------- Liens : #/c/{uid} (classeur partagé), #/join/{team}/{code}/{nom} (invitation) ----------
-let pendingJoin = null;
+// L'invitation est gardée sur l'appareil : elle survit à la connexion Google (qui recharge la page)
+// et à l'ouverture de l'appli installée sur Android (même stockage que Chrome).
+const JOIN_KEY = 'classeur-join';
+let pendingJoin = (() => {
+  try {
+    const j = JSON.parse(localStorage.getItem(JOIN_KEY) ?? 'null');
+    return j && Date.now() - j.at < 14 * 864e5 ? j : null;
+  } catch { return null; }
+})();
+function setPendingJoin(j) {
+  pendingJoin = j ? { ...j, at: Date.now() } : null;
+  try { j ? localStorage.setItem(JOIN_KEY, JSON.stringify(pendingJoin)) : localStorage.removeItem(JOIN_KEY); } catch {}
+}
 function route() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
   if (parts[0] === 'c' && parts[1]) { openProfile(parts[1], 'link'); return; }
-  if (parts[0] === 'join' && parts[1] && parts[2]) {
-    pendingJoin = { id: parts[1], code: parts[2], name: decodeURIComponent(parts[3] ?? 'la team') };
+  const inv = social.parseInvite(location.href);
+  if (inv) {
+    setPendingJoin(inv);
     history_replace();
+    openJoinSheet();
+  } else if (pendingJoin) {
     openJoinSheet();
   }
 }
 function history_replace() { window.history.replaceState(null, '', location.pathname); }
 
+const inviteLink = (j) => `${location.origin}${location.pathname}?j=${encodeURIComponent(j.id)}&c=${encodeURIComponent(j.code)}&n=${encodeURIComponent(j.name)}`;
+
+// Snapchat, Instagram, WhatsApp… ouvrent les liens dans leur propre navigateur, où Google refuse la connexion.
+function inAppJoinHtml(j) {
+  const p = devicePlatform();
+  const url = inviteLink(j);
+  const chrome = `intent://${location.host}${location.pathname}?j=${encodeURIComponent(j.id)}&c=${encodeURIComponent(j.code)}&n=${encodeURIComponent(j.name)}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(url)};end`;
+  return `
+    <p class="hint">Tu es dans le navigateur d’une autre appli (Snapchat, Instagram…). Google n’y autorise pas la connexion : ouvre l’invitation dans ${p.ios ? 'Safari' : 'Chrome'}.</p>
+    ${p.android ? `<a class="btn foil wide" href="${esc(chrome)}">Ouvrir dans Chrome</a>` : `<ol class="steps-inline"><li>Touche le menu <b>⋯</b> ou <b>⋮</b> en haut de l’écran</li><li>Choisis « Ouvrir dans Safari » ou « Ouvrir dans le navigateur »</li></ol>`}
+    <button class="btn ghost wide" data-act="copy">Copier le lien d’invitation</button>
+    <p class="hint small">Si Classeur est déjà installé sur ton téléphone, ouvre-le, va dans Team puis « Rejoindre avec un lien » et colle-le.</p>`;
+}
+
 function openJoinSheet() {
   const j = pendingJoin;
   if (!j) return;
+  const u = sync.user;
+  const inApp = devicePlatform().inApp && !u;
   $('#sheet-body').innerHTML = `
     <div class="sheet-inner account-sheet"><div class="grabber"></div><div class="vault" aria-hidden="true"></div>
       <h2>Rejoindre « ${esc(j.name)} »</h2>
+      ${inApp ? inAppJoinHtml(j) : `
       <p class="hint">Les membres verront ton classeur et ta wishlist, avec les cotes. Tes prix payés restent privés.</p>
-      ${sync.user ? '<button class="btn foil wide" data-act="join">Rejoindre la team</button>' : `<button class="btn google wide" data-act="google">${G_LOGO}Continuer avec Google</button>`}
+      ${u ? `<div class="join-as">${u.photoURL ? `<img src="${esc(u.photoURL)}" alt="" referrerpolicy="no-referrer">` : '<span class="avatar"></span>'}
+          <div><small>Tu vas rejoindre avec</small><strong>${esc(u.displayName || 'ton compte')}</strong><span class="hint">${esc(u.email ?? '')}</span></div></div>
+        <button class="btn foil wide" data-act="join">Rejoindre la team</button>
+        <button class="btn ghost wide" data-act="switch">Ce n’est pas le bon compte</button>`
+      : `<p class="hint">Connecte-toi avec ton compte Google pour rejoindre la team. Tu pourras choisir le compte.</p>
+        <button class="btn google wide" data-act="google">${G_LOGO}Continuer avec Google</button>`}`}
       <button class="btn ghost wide" data-act="no">Pas maintenant</button></div>`;
   const sheet = $('#sheet');
   sheet.onclick = async (e) => {
     if (e.target === sheet) return sheet.close();
     const act = e.target.closest('[data-act]')?.dataset.act;
-    if (act === 'no') { pendingJoin = null; sheet.close(); }
+    if (act === 'no') { setPendingJoin(null); sheet.close(); }
+    if (act === 'copy') copyText(inviteLink(j), 'Lien d’invitation copié');
     if (act === 'google') { sheet.close(); await doSignIn(); }
+    if (act === 'switch') {
+      if (!confirm('Changer de compte Google ? Ton classeur reste sur cet appareil.')) return;
+      sheet.close();
+      await sync.signOut();
+      await doSignIn(); // Google propose alors de choisir le compte
+    }
     if (act === 'join') { sheet.close(); await doJoin(); }
   };
   if (!sheet.open) sheet.showModal();
 }
 
+// Rejoindre en collant le lien (utile depuis l'appli installée, qui ne reçoit pas les liens sur iPhone)
+async function openPasteJoin() {
+  const ask = (pre = '') => {
+    const t = prompt('Colle ici le lien d’invitation reçu :', pre);
+    if (t == null) return;
+    const inv = social.parseInvite(t);
+    if (!inv) return toast('Ce n’est pas un lien d’invitation Classeur');
+    setPendingJoin(inv);
+    openJoinSheet();
+  };
+  let clip = '';
+  try { clip = await navigator.clipboard.readText(); } catch {}
+  if (social.parseInvite(clip)) { setPendingJoin(social.parseInvite(clip)); return openJoinSheet(); }
+  ask(clip);
+}
+
 async function doJoin() {
   const j = pendingJoin;
   if (!j || !sync.user) return;
-  pendingJoin = null;
+  setPendingJoin(null);
   try {
     const teams = await loadTeams(true);
     await social.joinTeam(sync.user, j.id, j.code, teams);
@@ -1956,7 +2042,7 @@ async function doJoin() {
     showView('team');
     renderTeam(true);
   } catch (e) {
-    toast(e.code === 'permission-denied' ? 'Ce lien d’invitation n’est plus valable' : `Impossible : ${e.code ?? e.message}`);
+    toast(e.code === 'permission-denied' ? 'Ce lien d’invitation n’est plus valable : demande un nouveau lien' : `Impossible : ${e.code ?? e.message}`);
   }
 }
 
@@ -2203,5 +2289,5 @@ renderAll();
 const last = (await load('lastRefresh')) ?? 0;
 if (collection.length && Date.now() - last > 12 * 3600e3) refreshPrices({ silent: true });
 // Première ouverture : proposer le compte (une seule fois)
-if (!location.hash.startsWith('#/') && !localStorage.getItem('classeur-welcome') && !localStorage.getItem('classeur-sync')) setTimeout(() => openAccountSheet('welcome'), 800);
+if (!location.hash.startsWith('#/') && !pendingJoin && !social.parseInvite(location.href) && !localStorage.getItem('classeur-welcome') && !localStorage.getItem('classeur-sync')) setTimeout(() => openAccountSheet('welcome'), 800);
 route();
