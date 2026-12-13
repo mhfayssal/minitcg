@@ -21,7 +21,7 @@ export function parseNumbers(raw) {
       .replace(/(?<=\d)[B](?=\d)/g, '8');
   }
   const pokemon = [];
-  for (const m of text.matchAll(/(?<![\d/])(\d{1,3})\s*\/\s*(\d{2,3})(?![\d/])/g)) {
+  for (const m of text.matchAll(/(?<![\d/])(\d{1,3})\s*\/\s*(\d{2,3})(?![\d/]|\s?T[HN][\s_-]|\s?T[HN]$)/g)) {
     const n = Number(m[1]), total = Number(m[2]);
     if (n > 0 && total >= 10 && n <= total * 2) pokemon.push({ n, total, raw: `${m[1]}/${m[2]}` });
   }
@@ -44,7 +44,10 @@ export function parseNumbers(raw) {
     setCodes.add(t);
     setCodes.add(t.replace(/(?<=[A-Z])S$/, '5').replace(/(?<=[A-Z])O$/, '0')); // "MS" lu pour "M5"
   }
-  return { pokemon: uniq(pokemon, (p) => p.raw), codes: uniq(codes, (c) => c), setCodes: [...setCodes].slice(0, 60) };
+  // numéros de promo asiatiques : « 217/M-P », « 011/30TH-P », « 045/SV-P », « 123/S-P »
+  const promos = [...text.matchAll(/(?<![\d/])(\d{1,3})\s*\/\s*(\d{1,2}\s?T[HN]|[A-Z]{1,3}\d?)\s*[-–_~.]\s*P\b/g)]
+    .map((m) => { const set = `${m[2].replace(/\s?T[HN]$/, 'th')}-P`; return { n: Number(m[1]), set, raw: `${m[1]}/${set}` }; });
+  return { pokemon: uniq(pokemon, (p) => p.raw), codes: uniq(codes, (c) => c), promos: uniq(promos, (p) => p.raw), setCodes: [...setCodes].slice(0, 60) };
 }
 
 // ---------- Image ----------
@@ -282,14 +285,24 @@ export async function scanCard(file, onProgress) {
   // si la carte est repérée sur la photo, on lit d'abord ses zones de numéro, comme le scanner en direct
   const card = detectCard(bmp);
   if (card) passes.unshift(...ZONES.slice(0, 4).map(({ psm, ...z }) => ({ crop: { ...z, rect: card }, psm })));
-  for (const { crop, psm } of passes) {
+  // carte gradée : l'étiquette du boîtier, en haut de la photo, donne le nom, le numéro et la note
+  let slab = null;
+  const label = detectLabel(bmp);
+  const labelCrops = label ? [{ rect: label, targetW: 1600 }, { rect: label, targetW: 1600, adaptive: true }] : [];
+  for (const crop of labelCrops) {
+    await worker.setParameters({ tessedit_pageseg_mode: '6' });
+    const { data } = await worker.recognize(prepare(bmp, crop));
+    slab = parseSlab(data.text);
+    if (slab) break;
+  }
+  for (const { crop, psm } of slab ? passes.slice(0, 4) : passes) {
     await worker.setParameters({ tessedit_pageseg_mode: psm });
     const { data } = await worker.recognize(prepare(bmp, crop));
     text += `\n${data.text}`;
     const found = parseNumbers(text);
-    if (found.pokemon.length || found.codes.length) return { ...found, text, thumb };
+    if (found.pokemon.length || found.codes.length || found.promos.length) return { ...found, text, thumb, slab };
   }
-  return { ...parseNumbers(text), text, thumb, photo: bmp, rect: card ?? undefined, live: !!card };
+  return { ...parseNumbers(text), text, thumb, photo: bmp, rect: card ?? undefined, live: !!card, slab };
 }
 
 // ---------- Scan en direct ----------
@@ -411,7 +424,7 @@ export class LiveScanner {
       const { data } = await this.worker.recognize(crop);
       if (!this.running) return;
       const found = parseNumbers(data.text);
-      const key = found.pokemon[0]?.raw ?? found.codes[0] ?? '';
+      const key = found.pokemon[0]?.raw ?? found.codes[0] ?? found.promos[0]?.raw ?? '';
       // validation quand le même numéro revient deux fois parmi les 8 dernières lectures
       // (les zones alternent : un numéro Gundam en haut n'est lu qu'une lecture sur trois)
       recent.push(key);
@@ -439,6 +452,22 @@ export class LiveScanner {
           if (f2.pokemon.length || f2.codes.length) return this.finish(f2, d2.text, rect);
         } catch {}
       }
+      // carte gradée : l'étiquette du boîtier est juste au-dessus de la carte (dans ou au-dessus du cadre)
+      if (!key && tries % 5 === 2) {
+        const { w: vw, h: vh } = dims(this.video);
+        const top = Math.max(0, rect.y - rect.h * 0.45);
+        const lab = { x: Math.max(0, rect.x - rect.w * 0.08), y: top, w: Math.min(vw, rect.w * 1.16), h: Math.min(vh - top, rect.y - top + rect.h * 0.3) };
+        await this.worker.setParameters({ tessedit_pageseg_mode: '6' });
+        const { data: dl } = await this.worker.recognize(prepare(this.video, { rect: lab, targetW: 1600, adaptive: true }));
+        if (!this.running) return;
+        const slab = parseSlab(dl.text);
+        if (slab) {
+          this.slab = slab;
+          this.onStatus?.(`Carte gradée${slab.co ? ` ${slab.co}` : ''} ${slab.grade} : ${slab.name || slab.number}`);
+          if (this.slabSeen === `${slab.name}|${slab.number}`) return this.finish(parseNumbers(dl.text), dl.text, rect);
+          this.slabSeen = `${slab.name}|${slab.number}`;
+        }
+      }
       // pas de numéro après ~10 lectures : on tente le nom sur la carte entière
       if (!nameTried && tries >= 10) {
         nameTried = true;
@@ -459,7 +488,7 @@ export class LiveScanner {
     c.getContext('2d').drawImage(this.video, rect.x, rect.y, rect.w, rect.h, 0, 0, c.width, c.height);
     const thumb = await thumbnail(c);
     this.stop();
-    this.onResult?.({ ...found, text, thumb, photo: c, rect: null, live: true });
+    this.onResult?.({ ...found, text, thumb, photo: c, rect: null, live: true, slab: this.slab ?? null });
   }
 
   stop() {
@@ -469,3 +498,108 @@ export class LiveScanner {
   }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------- Étiquette d'une carte gradée ----------
+// Repère l'étiquette d'un boîtier : une bande claire et peu colorée, large, dans le haut de la photo.
+export function detectLabel(src, rect) {
+  const { w, h } = dims(src);
+  const R = rect ?? { x: 0, y: 0, w, h };
+  const W = 200, H = Math.round((R.h / R.w) * W);
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(src, R.x, R.y, R.w, R.h, 0, 0, W, H);
+  const d = ctx.getImageData(0, 0, W, H).data;
+  // clair et peu saturé (tolérant à la lumière chaude d'une lampe)
+  const light = (i) => { const r = d[i], g = d[i + 1], b = d[i + 2]; const mx = Math.max(r, g, b), mn = Math.min(r, g, b); return mx > 140 && mx - mn < 0.48 * mx; };
+  // pour chaque ligne : le plus long segment clair continu
+  const run = new Array(H).fill(0), from = new Array(H).fill(0);
+  for (let y = 0; y < H; y++) {
+    let best = 0, bs = 0, cur = 0, cs = 0;
+    for (let x = 0; x < W; x++) {
+      if (light((y * W + x) * 4)) { if (!cur) cs = x; cur++; if (cur > best) { best = cur; bs = cs; } } else cur = 0;
+    }
+    run[y] = best; from[y] = bs;
+  }
+  // les lignes de texte coupent le segment : on garde le maximum sur 7 lignes voisines
+  const sm = run.map((_, y) => Math.max(...run.slice(Math.max(0, y - 3), y + 4)));
+  // bande de lignes consécutives où ce segment couvre près de la moitié de la largeur
+  let bestBand = null;
+  for (let y = 0; y < H * 0.7; y++) {
+    if (sm[y] < W * 0.45) continue;
+    let y2 = y;
+    while (y2 + 1 < H && sm[y2 + 1] >= W * 0.45) y2++;
+    const bh = y2 - y + 1;
+    if (bh >= H * 0.03 && bh <= H * 0.3 && (!bestBand || bh > bestBand.h)) {
+      const xs = Math.min(...from.slice(y, y2 + 1)), xe = Math.max(...from.slice(y, y2 + 1).map((f, k) => f + run[y + k]));
+      bestBand = { y, h: bh, x: xs, w: xe - xs };
+    }
+    y = y2;
+  }
+  if (!bestBand) return null;
+  const k = R.w / W;
+  // marges larges : le haut de l'étiquette (grosse note dorée) se distingue mal du plastique
+  const y0 = Math.max(0, bestBand.y - bestBand.h * 0.5), y1 = Math.min(H, bestBand.y + bestBand.h * 1.2);
+  return {
+    x: R.x + Math.max(0, bestBand.x - bestBand.w * 0.03) * k,
+    y: R.y + y0 * k,
+    w: Math.min(W, bestBand.w * 1.06) * k,
+    h: (y1 - y0) * k,
+  };
+}
+
+// Lit l'étiquette du boîtier : société, note (et sous-notes), nom, année, set, numéro, langue, n° de certificat.
+const GRADER_NAMES = [
+  ['PSA', /\bPSA\b/], ['CGC', /\bCGC\b/], ['BGS', /\bBGS\b|BECKETT/], ['PCA', /\bPCA\b/], ['Collect Aura', /COLLECT\s*AURA|\bAURA\b/],
+  ['SGC', /\bSGC\b/], ['ACE', /\bACE\s*GRADING\b|\bACE\b(?=.*\d)/], ['TAG', /\bTAG\b/], ['AGS', /\bAGS\b/], ['NXR', /\bNXR\b/],
+];
+const GRADE_WORDS = /GEM\s*-?\s*M[I1L]?N?T|PRISTINE|BLACK\s*LABEL|\bMINT\b|NM\s*-?\s*MT|\bAUTHENTIC\b/;
+const LANG_CODES = { CT: 'CN', CS: 'CN', CHN: 'CN', JP: 'JP', JPN: 'JP', EN: 'EN', ENG: 'EN', FR: 'FR', KR: 'KR', KOR: 'KR' };
+export function parseSlab(raw) {
+  const text = String(raw ?? '');
+  const up = text.toUpperCase();
+  const lines = text.split('\n').map((l) => l.replace(/[^\p{L}\p{N} .#/&'’:-]/gu, ' ').replace(/\s+/g, ' ').replace(/^[^\p{L}\p{N}#]+|[^\p{L}\p{N}]+$/gu, '').trim()).filter(Boolean);
+  // « 2026 PROMO 217 CT », « 2023 POKEMON JAPANESE SV2a 151 #201 »…
+  let year = '', set = '', number = '', lang = '', at = -1;
+  lines.forEach((l, i) => {
+    if (at >= 0) return;
+    const m = l.match(/\b((?:19|20)\d{2})\s+(.{2,40}?)\s+#?(\d{1,4}[A-Z]?)(?:\s+([A-Z]{2,3}))?\s*$/i);
+    if (m) { [, year, set, number] = m; lang = LANG_CODES[(m[4] ?? '').toUpperCase()] ?? ''; at = i; }
+  });
+  // étiquette PSA : le numéro est sur sa propre ligne, « #199 »
+  const hash = up.match(/#\s?(\d{1,4}[A-Z]?)\b/);
+  if (hash) {
+    number = hash[1];
+    if (at >= 0) set = lines[at].replace(/^.*?\b(?:19|20)\d{2}\s+/, '').replace(/#.*$/, '').trim();
+  }
+  // nom : la ligne de lettres juste au-dessus (ou en dessous) de la ligne année / set
+  const isName = (l) => l && /^[\p{L}][\p{L} .'’&-]{2,40}$/u.test(l) && !GRADE_WORDS.test(l.toUpperCase()) && !GRADER_NAMES.some(([, re]) => re.test(l.toUpperCase()));
+  let name = '';
+  if (at >= 0) name = [lines[at - 1], lines[at + 1], lines[at - 2]].find(isName) ?? '';
+  name = name.replace(/(?<=^[A-Z])l(?=[a-z])/, 'i'); // « Plkachu » → « Pikachu »
+  // notes : « GEM MINT 9.5 », puis les sous-notes (centrage, coins, bords, surface)
+  const grades = [...up.matchAll(/(?<![\d.,])(10|[1-9](?:[.,][05])?)(?![\d.,]|\s*\/)/g)].map((m) => m[1].replace(',', '.'));
+  const main = up.match(new RegExp(`(?:${GRADE_WORDS.source})\\D{0,12}(10|[1-9](?:[.,]5)?)`))?.[1]?.replace(',', '.');
+  // sous-notes (centrage, coins, bords, surface) : le point décimal se perd souvent (« 95 » pour 9.5, « 98 » pour 9.5)
+  const gradeTok = (t) => {
+    t = t.replace(',', '.').replace(/^0+(?=\d)/, '');
+    if (/^10(\.0)?$|^100$/.test(t)) return '10';
+    if (/^[1-9](\.[05])?$/.test(t)) return t;
+    if (/^[1-9]\.?[3-9]$/.test(t)) return `${t[0]}.5`;
+    if (/^[1-9]\.?[0-2]$/.test(t)) return t[0];
+    return null;
+  };
+  const subsLine = lines.find((l) => !/\b(19|20)\d{2}\b/.test(l) && (l.match(/\b\d{1,3}(?:[.,]\d)?\b/g) ?? []).filter(gradeTok).length >= 4);
+  const subs = subsLine ? subsLine.match(/\b\d{1,3}(?:[.,]\d)?\b/g).map(gradeTok).filter(Boolean).slice(-4) : [];
+  let grade = main ?? '';
+  if (!grade && subs.length === 4) { // note finale ≈ médiane des sous-notes, à la demi-note
+    const v = subs.map(Number).sort((a, b) => a - b);
+    grade = String(Math.floor(((v[1] + v[2]) / 2) * 2) / 2);
+  }
+  if (!grade && /AUTHENTIC/.test(up)) grade = 'Authentique';
+  const co = GRADER_NAMES.find(([, re]) => re.test(up))?.[0] ?? '';
+  const cert = up.match(/(?<!\d)(\d{7,12})(?!\d)/)?.[1] ?? '';
+  const slabby = !!(main || subs.length === 4 || GRADE_WORDS.test(up) || co);
+  if (!slabby || !(name || number)) return null;
+  return { co, grade, subs, name, year, set: set.trim(), number, lang, cert, graded: grades.length > 0 };
+}

@@ -38,7 +38,9 @@ const GAME_COLOR = { 'Pokémon': 'var(--g-pokemon)', Gundam: 'var(--g-gundam)', 
 const LANGS = ['FR', 'JP', 'CN', 'EN', 'KR', 'Autre'];
 const CONDITIONS = ['NM', 'EX', 'GD', 'LP', 'PL'];
 // ---------- Cartes gradées ----------
-const GRADERS = ['PSA', 'CGC', 'BGS', 'PCA', 'Collect Aura', 'SGC', 'Autre'];
+const GRADERS = ['PSA', 'CGC', 'BGS', 'PCA', 'Collect Aura', 'SGC', 'ACE', 'TAG', 'AGS', 'Autre'];
+// nom affiché de la société : celle de la liste, ou le nom libre saisi pour « Autre » (NXR, …)
+const coName = (g) => (g?.co === 'Autre' ? g.coName || '' : g?.co || '');
 const GRADES = ['10', '9.5', '9', '8.5', '8', '7.5', '7', '6.5', '6', '5.5', '5', '4.5', '4', '3.5', '3', '2.5', '2', '1.5', '1', 'Authentique'];
 // ---------- Scellé ----------
 const isSealed = (c) => c?.source === 'sealed';
@@ -47,7 +49,7 @@ const isGraded = (c) => !!c?.grading || c?.condition === 'Gradée';
 const gradeText = (c) => {
   const g = c?.grading;
   if (!g) return 'Gradée';
-  return [g.co && g.co !== 'Autre' ? g.co : '', g.grade].filter(Boolean).join(' ') || 'Gradée';
+  return [coName(g), g.grade].filter(Boolean).join(' ') || 'Gradée';
 };
 const CERT_URL = {
   PSA: (n) => `https://www.psacard.com/cert/${encodeURIComponent(n)}`,
@@ -56,7 +58,7 @@ const CERT_URL = {
 function slabLabel(c) {
   const g = c.grading ?? {};
   const top = g.grade === '10';
-  return `<span class="slab-label ${top ? 'ten' : ''}"><b>${esc(g.co && g.co !== 'Autre' ? g.co : 'Gradée')}</b><span>${esc(g.grade ?? '')}</span></span>`;
+  return `<span class="slab-label ${top ? 'ten' : ''}"><b>${esc(coName(g) || 'Gradée')}</b><span>${esc(g.grade ?? '')}</span></span>`;
 }
 const HOLO_FROM = 20; // une carte cotée au-delà de 20 € reçoit le reflet holo dans le classeur
 
@@ -805,7 +807,7 @@ function openSheet(c) {
       ${cardEl(c, { holo: true, cls: 'big-card' })}
       <div class="sheet-title">
         <h2>${esc(c.name)}</h2>
-        <p>${isSealed(c) ? sealedSub(c) : `${esc(c.set)}${c.number ? ` · n° ${esc(c.number)}` : ''} · ${esc(c.lang)} · ${isGraded(c) ? `<b class="grade-chip ${c.grading?.grade === '10' ? 'ten' : ''}">${esc(gradeText(c))}</b>${c.grading?.cert ? ` · certificat ${esc(c.grading.cert)}` : ''}` : esc(c.condition)}${c.qty > 1 ? ` · ${c.qty} exemplaires` : ''}`}</p>
+        <p>${isSealed(c) ? sealedSub(c) : `${esc(c.set)}${c.number ? ` · n° ${esc(c.number)}` : ''} · ${esc(c.lang)} · ${isGraded(c) ? `<b class="grade-chip ${c.grading?.grade === '10' ? 'ten' : ''}">${esc(gradeText(c))}</b>${c.grading?.subs?.length ? ` · ${esc(c.grading.subs.join(' / '))}` : ''}${c.grading?.cert ? ` · certificat ${esc(c.grading.cert)}` : ''}` : esc(c.condition)}${c.qty > 1 ? ` · ${c.qty} exemplaires` : ''}`}</p>
       </div>
       <div class="stat-row">
         <div><span>${value ? eur(value) : '—'}</span><small>${costLabel(c)}</small></div>
@@ -958,6 +960,8 @@ const num = (v) => (v === '' || v == null || isNaN(Number(String(v).replace(',',
 const val = (v) => (v == null ? '' : String(v).replace('.', ','));
 
 function openForm({ card, isNew, variants = [], title }) {
+  if (isNew && scanGrading && !card.grading) { card.grading = scanGrading; card.condition = 'Gradée'; }
+  if (isNew) scanGrading = null;
   const manual = card.source === 'manual';
   const wish = card.list === 'wish';
   $('#dlg-body').innerHTML = `
@@ -976,7 +980,7 @@ function openForm({ card, isNew, variants = [], title }) {
     <div class="grid2">
       <label class="field">Quantité
         <div class="stepper"><button type="button" data-step="-1" aria-label="Moins">−</button><input name="qty" inputmode="numeric" value="${card.qty || 1}"><button type="button" data-step="1" aria-label="Plus">+</button></div></label>
-      ${isSealed(card) ? `<label class="field">Langue<select name="lang">${opts(LANGS, card.lang || 'FR')}</select></label>` : ''}
+      ${isSealed(card) || card.source === 'pokemon-jp' ? `<label class="field">Langue<select name="lang">${opts(LANGS, card.lang || 'FR')}</select></label>` : ''}
       <label class="field" id="cond-field" ${isGraded(card) || isSealed(card) ? 'hidden' : ''}>État<select name="condition">${opts(CONDITIONS, CONDITIONS.includes(card.condition) ? card.condition : 'NM')}</select></label>
       ${variants.length > 1 ? `<label class="field">Version<select name="variant">${opts(variants, card.variant)}</select></label>` : ''}
       <label class="field">Payé l'unité (€)<input name="buyPrice" inputmode="decimal" value="${val(card.buyPrice)}" placeholder="facultatif"></label>
@@ -988,6 +992,8 @@ function openForm({ card, isNew, variants = [], title }) {
       <div class="grid2 grading-fields">
         <label class="field">Société<select name="gradeCo">${opts(GRADERS, card.grading?.co || 'PSA')}</select></label>
         <label class="field">Note<select name="grade">${opts(GRADES, card.grading?.grade || '10')}</select></label>
+        <label class="field span2" id="coname-field" ${card.grading?.co === 'Autre' ? '' : 'hidden'}>Nom de la société<input name="coName" autocomplete="off" value="${esc(card.grading?.coName ?? '')}" placeholder="ex. NXR"></label>
+        <label class="field span2">Sous-notes<input name="subs" autocomplete="off" value="${esc((card.grading?.subs ?? []).join(' · '))}" placeholder="facultatif : centrage · coins · bords · surface"></label>
         <label class="field span2">N° de certificat<input name="cert" inputmode="numeric" autocomplete="off" value="${esc(card.grading?.cert ?? '')}" placeholder="facultatif, sur l’étiquette"></label>
       </div>
     </div>`;
@@ -995,6 +1001,8 @@ function openForm({ card, isNew, variants = [], title }) {
     ? '<button value="wish" class="btn ghost">Mettre en wishlist</button><button value="ok" class="btn foil">Ranger dans le classeur</button>'
     : '<button value="delete" class="btn danger" formnovalidate>Retirer</button><button value="ok" class="btn">Enregistrer</button>';
 
+  const coSel = $('#dlg-form select[name=gradeCo]');
+  coSel.onchange = () => { $('#coname-field').hidden = coSel.value !== 'Autre'; };
   const gradedBox = $('#dlg-form input[name=graded]');
   gradedBox.onchange = () => {
     const on = gradedBox.checked;
@@ -1032,12 +1040,19 @@ function openForm({ card, isNew, variants = [], title }) {
       const f = new FormData($('#dlg-form'));
       for (const k of ['name', 'game', 'lang', 'set', 'number', 'img', 'condition', 'variant']) if (f.has(k)) card[k] = f.get(k);
       if (isSealed(card)) card.condition = 'Scellé';
+      if (card.source === 'pokemon-jp' && ['JP', 'CN', 'KR'].includes(card.lang) && prefs.asianLang !== card.lang) { prefs.asianLang = card.lang; savePrefs(); }
       if (manual && !card.name) card.name = 'Carte sans nom';
       card.qty = Math.max(1, parseInt(f.get('qty'), 10) || 1);
       card.buyPrice = num(f.get('buyPrice'));
       card.manualPrice = num(f.get('manualPrice'));
       if (f.get('graded')) {
-        card.grading = { co: f.get('gradeCo'), grade: f.get('grade'), ...(String(f.get('cert') ?? '').trim() ? { cert: String(f.get('cert')).trim() } : {}) };
+        const subs = String(f.get('subs') ?? '').match(/10|[1-9](?:[.,]5)?/g)?.map((x) => x.replace(',', '.')) ?? [];
+        card.grading = {
+          co: f.get('gradeCo'), grade: f.get('grade'),
+          ...(f.get('gradeCo') === 'Autre' && String(f.get('coName') ?? '').trim() ? { coName: String(f.get('coName')).trim().slice(0, 30) } : {}),
+          ...(subs.length ? { subs: subs.slice(0, 4) } : {}),
+          ...(String(f.get('cert') ?? '').trim() ? { cert: String(f.get('cert')).trim() } : {}),
+        };
         card.condition = 'Gradée';
       } else {
         delete card.grading;
@@ -1161,7 +1176,8 @@ async function addFromResult(r) {
   const src = SOURCES[r.key];
   const card = {
     uid: uid(), source: r.key, refId: r.refId, name: r.name, set: r.set, number: r.number, img: r.img,
-    game: src.game, lang: src.lang, qty: 1, condition: 'NM', variant: 'normal', addedAt: Date.now(),
+    // une carte chinoise a le même numéro que la japonaise : on retient la dernière langue choisie
+    game: src.game, lang: r.key === 'pokemon-jp' ? prefs.asianLang || 'JP' : src.lang, qty: 1, condition: 'NM', variant: 'normal', addedAt: Date.now(),
   };
   let variants = [];
   if (src.kind === 'tcgdex' && rowEur(r.key, r.prices)) card.price = { value: rowEur(r.key, r.prices, 'normal'), currency: 'EUR', at: Date.now() };
@@ -1284,14 +1300,28 @@ async function rankCandidates(rows, res) {
   return rows;
 }
 
+// Gradage lu sur l'étiquette d'un boîtier : pré-remplit la fiche de la carte qu'on ajoute ensuite
+let scanGrading = null;
+function gradingFromSlab(sl) {
+  const co = GRADERS.includes(sl.co) ? sl.co : 'Autre';
+  return {
+    co, grade: GRADES.includes(sl.grade) ? sl.grade : '10',
+    ...(co === 'Autre' ? { coName: sl.co } : {}),
+    ...(sl.subs?.length === 4 ? { subs: sl.subs } : {}),
+    ...(sl.cert ? { cert: sl.cert } : {}),
+  };
+}
+
 async function handleScanResult(res) {
   const status = $('#search-status');
+  scanGrading = res.slab ? gradingFromSlab(res.slab) : null;
+  if (res.slab) return handleSlab(res);
   const preview = $('#scan-preview');
   lastScanThumb = res.thumb;
   preview.src = res.thumb;
   preview.classList.remove('hidden');
   let rows = await candidatesFor(res);
-  const read = [...res.pokemon.map((p) => p.raw), ...res.codes].join(', ');
+  const read = [...res.pokemon.map((p) => p.raw), ...res.codes, ...(res.promos ?? []).map((p) => p.raw)].join(', ');
   let byName = false;
   if (!rows.length) {
     await Promise.all(Object.keys(SOURCES).filter((k) => !SOURCES[k].sealed).map((k) => loadIndex(k).catch(() => null)));
@@ -1301,6 +1331,15 @@ async function handleScanResult(res) {
   rows = await rankCandidates(rows, res);
   buzz(rows.length ? 20 : [10, 60, 10]);
   if (rows.length === 1 && !byName) { status.textContent = `Numéro ${read} lu.`; renderResults(rows, true); return addFromResult(rows[0]); }
+  if (!rows.length && res.promos?.length) {
+    const p = res.promos[0];
+    status.textContent = `Carte promo ${p.raw} lue. Les promos asiatiques ne sont dans aucun catalogue gratuit : la fiche est pré-remplie, ajoute le nom.`;
+    $('#results').innerHTML = '';
+    return openForm({
+      card: { uid: uid(), source: 'manual', name: '', set: `Promo ${p.set}`, number: p.raw, img: lastScanThumb, game: 'Pokémon', lang: prefs.asianLang || 'CN', qty: 1, condition: 'NM', addedAt: Date.now() },
+      isNew: true,
+    });
+  }
   if (byName) status.textContent = `Numéro illisible, mais le nom « ${rows[0].name} » a été reconnu. Touche la bonne carte.`;
   else if (!read) {
     status.innerHTML = `Numéro illisible. Rapproche la carte, à plat et sans reflet sur le bas, ou tape le nom.
@@ -1308,6 +1347,43 @@ async function handleScanResult(res) {
   } else if (!rows.length) { status.textContent = `Numéro ${read} lu, mais aucune carte ne correspond dans les catalogues. Tu peux la saisir à la main.`; $('#q').value = res.codes[0] ?? ''; }
   else status.textContent = `Numéro ${read} lu${rows[0].best ? '' : ', plusieurs cartes possibles'}. Touche la bonne carte.`;
   renderResults(rows.slice(0, 60), true);
+}
+
+async function handleSlab(res) {
+  const sl = res.slab;
+  const status = $('#search-status');
+  $('#scan-preview').src = res.thumb;
+  $('#scan-preview').classList.remove('hidden');
+  lastScanThumb = res.thumb;
+  await Promise.all(Object.keys(SOURCES).filter((k) => !SOURCES[k].sealed).map((k) => loadIndex(k).catch(() => null)));
+  let rows = await candidatesFor(res);
+  if (!rows.length && sl.name) {
+    rows = findByName(sl.name);
+    // le numéro de l'étiquette départage les cartes du même nom
+    if (sl.number) {
+      const n = Number(sl.number);
+      const same = rows.filter((r) => parseInt(String(r.number), 10) === n || String(r.number).replace(/^\D+/, '').startsWith(sl.number));
+      if (same.length) rows = same;
+    }
+  }
+  rows = rows.length ? await rankCandidates(rows, res) : [];
+  const label = `${gradeText({ grading: scanGrading })}${sl.subs?.length === 4 ? ` (${sl.subs.join(' / ')})` : ''}`;
+  buzz(20);
+  const manual = () => openForm({
+    card: {
+      uid: uid(), source: 'manual', name: sl.name || '', set: [sl.year, sl.set].filter(Boolean).join(' '), number: sl.number || '',
+      img: lastScanThumb, game: 'Pokémon', lang: sl.lang || 'FR', qty: 1, condition: 'Gradée', grading: scanGrading, addedAt: Date.now(),
+    },
+    isNew: true,
+  });
+  if (!rows.length) {
+    status.innerHTML = `Carte gradée lue : <b>${esc(sl.name || '?')}</b>${sl.number ? ` n° ${esc(sl.number)}` : ''}, ${esc(label)}. Elle n’est dans aucun catalogue (carte chinoise ou promo rare ?) : la fiche est pré-remplie, vérifie-la.`;
+    $('#results').innerHTML = '';
+    return manual();
+  }
+  status.innerHTML = `Carte gradée lue : ${esc(label)}. Touche la bonne carte, le gradage sera pré-rempli. <button type="button" class="linkish" id="slab-manual">Pas dans la liste ? Saisir à la main</button>`;
+  $('#slab-manual').onclick = manual;
+  renderResults(rows.slice(0, 40), true);
 }
 
 async function onScan(file) {
@@ -2137,7 +2213,7 @@ $('#sources').onclick = (e) => {
   renderSources();
   if ($('#q').value.trim()) search($('#q').value);
 };
-$('#search-form').onsubmit = (e) => { e.preventDefault(); $('#q').blur(); search($('#q').value); };
+$('#search-form').onsubmit = (e) => { e.preventDefault(); scanGrading = null; $('#q').blur(); search($('#q').value); };
 $('#results').onclick = (e) => {
   const li = e.target.closest('li[data-i]');
   if (li) addFromResult($('#results')._rows[li.dataset.i]);
