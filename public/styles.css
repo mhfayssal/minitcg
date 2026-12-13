@@ -554,3 +554,28 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
 .share-prev { display: block; width: 100%; aspect-ratio: 4/5; border-radius: 14px; margin: 10px 0; background: var(--sleeve-2); transition: opacity .2s; }
 .share-prev.loading { opacity: .4; }
 .share-nav { display: flex; align-items: center; justify-content: center; gap: 18px; color: var(--muted); }
+
+/* ---------- Listes perso ---------- */
+.head-tools { display: flex; align-items: center; gap: 8px; }
+.sel-toggle { font: inherit; font-size: 14px; font-weight: 600; color: var(--paper); background: var(--sleeve); border: 1px solid var(--line); border-radius: 999px; padding: 7px 14px; cursor: pointer; }
+.sel-toggle.on { background: var(--paper); color: var(--ink); }
+.pocket.selected { outline: 3px solid #b9a2ff; outline-offset: 1px; }
+.pocket.selected::after { content: "✓"; position: absolute; top: 7px; right: 7px; width: 24px; height: 24px; border-radius: 50%; background: #b9a2ff; color: var(--ink); display: grid; place-items: center; font-weight: 800; font-size: 14px; }
+.rows li.selected { background: rgba(185,162,255,.14); border-radius: 10px; }
+.sel-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(98px + var(--safe-b)); width: min(94vw, 460px); z-index: 20;
+  display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 18px; background: rgba(43,39,71,.96); backdrop-filter: blur(12px); border: 1px solid var(--line); box-shadow: 0 12px 30px -10px rgba(0,0,0,.7); }
+.sel-bar span { flex: 1; font-weight: 600; font-size: 14px; }
+.btn.small { padding: 8px 12px; font-size: 14px; }
+.pocket .qty.tagged { background: rgba(185,162,255,.92); color: var(--ink); max-width: calc(100% - 14px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag-pill { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: rgba(185,162,255,.2); color: #d6cbff; vertical-align: 2px; }
+.chips .tag-chip { border-style: dashed; }
+.chips .tag-chip.on { border-style: solid; }
+.tag-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 12px 0 4px; }
+.tag-row .tag-label { font-size: 13px; color: var(--muted); margin-right: 2px; }
+.tag-row button { font: inherit; font-size: 13px; border: 1px solid var(--line); background: var(--sleeve); color: var(--muted); padding: 5px 11px; border-radius: 999px; cursor: pointer; }
+.tag-row button.on { background: #b9a2ff; border-color: #b9a2ff; color: var(--ink); font-weight: 600; }
+.tag-row button.add { border-style: dashed; }
+.tag-row.big button { font-size: 15px; padding: 9px 14px; color: var(--paper); }
+.tag-row.big small { color: var(--muted); margin-left: 4px; }
+.tag-new { display: flex; gap: 8px; width: 100%; margin-top: 8px; }
+.tag-new input { flex: 1; }

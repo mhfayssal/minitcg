@@ -75,16 +75,19 @@ export function loadFirebase() {
 }
 
 // Version publique d'une carte (lien public et teams) : jamais le prix payé ni l'objectif de wishlist.
+// listes visibles par les amis (teams, lien public) ; les autres restent privées
+export const SHARED_TAGS = ['À vendre', 'À échanger'];
 export function publicCard(c, valueEur) {
   return clean({
     uid: c.uid, source: c.source, refId: c.refId ?? null, name: c.name, set: c.set ?? '', number: c.number ?? '',
     rarity: c.rarity ?? '', img: c.img ?? '', game: c.game ?? 'Autre', lang: c.lang ?? '', qty: c.qty || 1,
     condition: c.condition ?? '', variant: c.variant ?? '', list: c.list === 'wish' ? 'wish' : 'owned',
     value: Math.round((valueEur || 0) * 100) / 100, addedAt: c.addedAt ?? 0,
+    tags: (c.tags ?? []).filter((t) => SHARED_TAGS.includes(t)),
     grading: c.grading ? { co: c.grading.co ?? '', grade: c.grading.grade ?? '', ...(c.grading.coName ? { coName: c.grading.coName } : {}) } : null,
   });
 }
-const PROJ_VERSION = 2; // 2 : ajout du gradage
+const PROJ_VERSION = 3; // 2 : ajout du gradage ; 3 : listes à vendre / à échanger
 
 export function createSync({ getCollection, getHistory, getBinders = () => [], applyBinders, onState, applyRemote, project, getProfile }) {
   let bindersSig = '';

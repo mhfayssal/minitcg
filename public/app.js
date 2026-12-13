@@ -486,20 +486,46 @@ function bindScrub() {
   wrap.addEventListener('pointercancel', end);
 }
 
+// ---------- Listes perso (à vendre, à échanger, pour ma fille…) ----------
+const DEFAULT_TAGS = ['À vendre', 'À échanger'];
+function allTags() {
+  const seen = new Set();
+  for (const t of [...DEFAULT_TAGS, ...(prefs.tagNames ?? []), ...collection.flatMap((c) => c.tags ?? [])]) if (t && !seen.has(t)) seen.add(t);
+  return [...seen];
+}
+const hasTag = (c, t) => (c.tags ?? []).includes(t);
+function setTag(c, t, on) {
+  const tags = new Set(c.tags ?? []);
+  if (on) tags.add(t); else tags.delete(t);
+  c.tags = [...tags];
+  if (!c.tags.length) delete c.tags;
+  c.updatedAt = Date.now();
+}
+function rememberTag(t) {
+  if (!allTags().includes(t)) { prefs.tagNames = [...(prefs.tagNames ?? []), t]; savePrefs(); }
+}
+const cleanTag = (t) => String(t ?? '').replace(/\s+/g, ' ').trim().slice(0, 30);
+// Sélection de plusieurs cartes dans le classeur
+const selection = { on: false, uids: new Set() };
+
 // ---------- Classeur ----------
 function renderBinder() {
   $('#sort').hidden = prefs.binderMode === 'binders';
+  if (prefs.binderMode !== 'cards' && prefs.binderMode) { selection.on = false; selection.uids.clear(); renderSelBar(); }
+  $('#select-toggle').hidden = !!prefs.binderMode && prefs.binderMode !== 'cards';
   if (prefs.binderMode === 'binders') return renderBinders();
   if (prefs.binderMode === 'sets') return renderSets();
   if (prefs.binderMode === 'sold') return renderSold();
   const mine = owned();
-  const games = ['Tous', ...GAMES.filter((g) => mine.some((c) => (c.game || 'Autre') === g)), ...(mine.some(isGraded) ? ['Gradées'] : []), ...(mine.some(isSealed) ? ['Scellé'] : [])];
+  const games = ['Tous', ...GAMES.filter((g) => mine.some((c) => (c.game || 'Autre') === g)), ...(mine.some(isGraded) ? ['Gradées'] : []), ...(mine.some(isSealed) ? ['Scellé'] : []),
+    ...allTags().filter((t) => mine.some((c) => hasTag(c, t))).map((t) => `tag:${t}`)];
   if (!games.includes(gameFilter)) gameFilter = 'Tous';
-  $('#filters').innerHTML = games.map((g) => `<button data-g="${esc(g)}" class="${g === gameFilter ? 'on' : ''}">${esc(g)}</button>`).join('');
+  $('#filters').innerHTML = games.map((g) => `<button data-g="${esc(g)}" class="${g === gameFilter ? 'on' : ''} ${g.startsWith('tag:') ? 'tag-chip' : ''}">${esc(g.replace(/^tag:/, ''))}</button>`).join('');
 
   const q = norm($('#filter-text').value).split(/\s+/).filter(Boolean);
-  const items = mine.filter((c) => (gameFilter === 'Tous' || (gameFilter === 'Gradées' ? isGraded(c) : gameFilter === 'Scellé' ? isSealed(c) : (c.game || 'Autre') === gameFilter))
-    && q.every((t) => norm(`${c.name} ${c.set} ${c.number} ${c.lang} ${isGraded(c) ? gradeText(c) : ''}`).includes(t)));
+  const items = mine.filter((c) => (gameFilter === 'Tous' || (gameFilter.startsWith('tag:') ? hasTag(c, gameFilter.slice(4)) : gameFilter === 'Gradées' ? isGraded(c) : gameFilter === 'Scellé' ? isSealed(c) : (c.game || 'Autre') === gameFilter))
+    && q.every((t) => norm(`${c.name} ${c.set} ${c.number} ${c.lang} ${isGraded(c) ? gradeText(c) : ''} ${(c.tags ?? []).join(' ')}`).includes(t)));
+  renderSelBar();
   const sort = $('#sort').value;
   const by = {
     name: (a, b) => a.name.localeCompare(b.name),
@@ -521,9 +547,9 @@ function renderBinder() {
   }
   if (list) {
     binder.innerHTML = `<div class="binder-page"><ul class="rows">${items.map((c) => `
-      <li data-uid="${c.uid}">
+      <li data-uid="${c.uid}" class="${selection.uids.has(c.uid) ? 'selected' : ''}">
         ${c.img ? `<img class="thumb" src="${esc(c.img)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
-        <div class="meta"><div class="name">${esc(c.name)}${c.qty > 1 ? ` <span class="hint">×${c.qty}</span>` : ''}</div>
+        <div class="meta"><div class="name">${esc(c.name)}${c.qty > 1 ? ` <span class="hint">×${c.qty}</span>` : ''}${(c.tags ?? []).map((t) => ` <span class="tag-pill">${esc(t)}</span>`).join('')}</div>
         <div class="sub">${esc(c.set)} ${esc(c.number ?? '')} · ${esc(c.lang)} · ${isGraded(c) ? `<b class="grade-chip">${esc(gradeText(c))}</b>` : esc(c.condition)}</div></div>
         <div class="amt">${unitEur(c) ? eur(lineEur(c)) : '—'}${gainOf(c) != null ? `<small class="${gainOf(c) >= 0 ? 'up' : 'down'}">${eur(gainOf(c), true)}</small>` : ''}</div>
       </li>`).join('')}</ul></div>`;
@@ -535,9 +561,9 @@ function renderBinder() {
     <div class="binder-page">
       ${pages.length > 1 ? `<p>Page ${p + 1} sur ${pages.length}</p>` : ''}
       <div class="pockets">${page.map((c) => `
-        <button class="pocket" data-uid="${c.uid}" aria-label="${esc(c.name)}">
+        <button class="pocket ${selection.uids.has(c.uid) ? 'selected' : ''}" data-uid="${c.uid}" aria-label="${esc(c.name)}" ${selection.on ? `aria-pressed="${selection.uids.has(c.uid)}"` : ''}>
           ${cardEl(c, { holo: unitEur(c) >= HOLO_FROM })}
-          ${c.qty > 1 ? `<span class="qty">×${c.qty}</span>` : ''}
+          ${c.qty > 1 ? `<span class="qty">×${c.qty}</span>` : c.tags?.length ? `<span class="qty tagged">${esc(c.tags[0])}${c.tags.length > 1 ? ` +${c.tags.length - 1}` : ''}</span>` : ''}
           ${unitEur(c) ? `<span class="tag">${eur(lineEur(c))}</span>` : ''}
         </button>`).join('')}</div>
     </div>`).join('');
@@ -1395,6 +1421,7 @@ function openSheet(c) {
           : `<div><span class="${gain == null ? '' : gain >= 0 ? 'up' : 'down'}">${gain == null ? '—' : eur(gain, true)}</span><small>plus-value</small></div>`}
       </div>
       ${gradedNote(c)}
+      ${!wish ? `<div class="tag-row" id="sheet-tags">${tagChips(c)}</div>` : ''}
       ${pts.length >= 2 ? '<svg class="mini-chart" viewBox="0 0 340 70" preserveAspectRatio="none"></svg>' : ''}
       <div class="market" id="sheet-market" hidden></div>
       <div class="sheet-actions">
@@ -1413,6 +1440,14 @@ function openSheet(c) {
   sheet.onclick = async (e) => {
     if (e.target === sheet) return sheet.close();
     const act = e.target.closest('[data-act]')?.dataset.act;
+    const tg = e.target.closest('[data-tag]');
+    if (tg) { setTag(c, tg.dataset.tag, !hasTag(c, tg.dataset.tag)); buzz(); await persist(); $('#sheet-tags').innerHTML = tagChips(c); renderBinder(); return; }
+    if (e.target.closest('[data-newtag]')) {
+      $('#sheet-tags').innerHTML = `<form class="tag-new" id="tag-new"><input name="t" maxlength="30" placeholder="Ex. Pour ma fille" autocomplete="off" aria-label="Nom de la liste"><button class="btn small">Ajouter</button></form>`;
+      const f = $('#tag-new'); f.t.focus();
+      f.onsubmit = async (ev) => { ev.preventDefault(); const t = cleanTag(f.t.value); if (t) { rememberTag(t); setTag(c, t, true); await persist(); renderBinder(); } $('#sheet-tags').innerHTML = tagChips(c); };
+      return;
+    }
     if (act === 'edit') { sheet.close(); openForm({ card: c, isNew: false }); }
     if (act === 'sell') { sheet.close(); openSaleForm(c); }
     if (act === 'more') { c.qty = (c.qty || 1) + 1; buzz(); await persist(); await snapshot(); renderAll(); openSheet(c); toast(`${c.qty} exemplaires`); }
@@ -1427,6 +1462,48 @@ function openSheet(c) {
     }
   };
   if (!sheet.open) sheet.showModal();
+}
+
+function tagChips(c) {
+  return `<span class="tag-label">Listes</span>${allTags().map((t) => `<button type="button" data-tag="${esc(t)}" class="${hasTag(c, t) ? 'on' : ''}" aria-pressed="${hasTag(c, t)}">${esc(t)}</button>`).join('')}<button type="button" data-newtag="1" class="add">+ Nouvelle</button>`;
+}
+
+// --- barre de sélection multiple ---
+function renderSelBar() {
+  const bar = $('#sel-bar');
+  bar.classList.toggle('hidden', !selection.on);
+  $('#select-toggle').textContent = selection.on ? 'Terminé' : 'Sélectionner';
+  $('#select-toggle').classList.toggle('on', selection.on);
+  if (!selection.on) return;
+  const n = selection.uids.size;
+  bar.innerHTML = `<span>${n ? `${n} carte${n > 1 ? 's' : ''}` : 'Touche des cartes'}</span>
+    <button class="btn small" data-sel="add" ${n ? '' : 'disabled'}>Ajouter à une liste</button>
+    <button class="btn ghost small" data-sel="remove" ${n && [...selection.uids].some((u) => collection.find((c) => c.uid === u)?.tags?.length) ? '' : 'disabled'}>Retirer</button>`;
+}
+function openBulkTags(remove) {
+  const cards = collection.filter((c) => selection.uids.has(c.uid));
+  const tags = remove ? allTags().filter((t) => cards.some((c) => hasTag(c, t))) : allTags();
+  $('#sheet-body').innerHTML = `<div class="sheet-inner"><div class="grabber"></div>
+    <h2>${remove ? 'Retirer de la liste' : 'Ajouter à une liste'}</h2>
+    <p class="hint">${cards.length} carte${cards.length > 1 ? 's' : ''} sélectionnée${cards.length > 1 ? 's' : ''}</p>
+    <div class="tag-row big">${tags.map((t) => `<button type="button" data-bt="${esc(t)}">${esc(t)} <small>${cards.filter((c) => hasTag(c, t)).length}/${cards.length}</small></button>`).join('')}</div>
+    ${remove ? '' : `<form class="tag-new" id="bulk-new"><input name="t" maxlength="30" placeholder="Nouvelle liste, ex. Pour ma fille" autocomplete="off" aria-label="Nom de la nouvelle liste"><button class="btn small">Créer</button></form>`}
+  </div>`;
+  const apply = async (t) => {
+    t = cleanTag(t); if (!t) return;
+    if (!remove) rememberTag(t);
+    cards.forEach((c) => setTag(c, t, !remove));
+    await persist();
+    $('#sheet').close();
+    toast(remove ? `Retirées de « ${t} »` : `${cards.length} carte${cards.length > 1 ? 's' : ''} dans « ${t} »`);
+    selection.on = false; selection.uids.clear();
+    renderBinder();
+  };
+  const sheet = $('#sheet');
+  sheet.onclick = (e) => { if (e.target === sheet) return sheet.close(); const b = e.target.closest('[data-bt]'); if (b) apply(b.dataset.bt); };
+  const f = $('#bulk-new');
+  if (f) f.onsubmit = (e) => { e.preventDefault(); apply(f.t.value); };
+  sheet.showModal();
 }
 
 function openSoldSheet(c) {
@@ -2221,7 +2298,7 @@ function exportCsv() {
   const cell = (v) => { const t = String(v ?? ''); return /[";\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
   const head = ['Nom', 'Jeu', 'Extension', 'Numéro', 'Langue', 'Rareté', 'État', 'Gradation', 'Quantité', 'Liste',
     'Cote unitaire (€)', 'Valeur (€)', 'Prix d’achat unitaire (€)', 'Plus-value (€)', 'Ajoutée le',
-    'Vendue le', 'Prix de vente unitaire (€)', 'Frais (€)', 'Encaissé (€)', 'Bénéfice (€)', 'Vendue sur', 'Catalogue'];
+    'Vendue le', 'Prix de vente unitaire (€)', 'Frais (€)', 'Encaissé (€)', 'Bénéfice (€)', 'Vendue sur', 'Catalogue', 'Listes'];
   const order = { undefined: 0, wish: 1, sold: 2 };
   const rows = [...collection].sort((a, b) => (order[a.list] ?? 0) - (order[b.list] ?? 0) || lineEur(b) - lineEur(a)).map((c) => {
     const sold = c.list === 'sold';
@@ -2229,7 +2306,7 @@ function exportCsv() {
       c.qty || 1, LIST_LABEL[c.list] ?? 'Classeur',
       num(unitEur(c) || null), num(sold ? null : lineEur(c) || null), num(c.buyPrice), num(sold ? null : gainOf(c)), day(c.addedAt),
       sold ? day(c.sale?.date) : '', sold ? num(c.sale?.price) : '', sold ? num(c.sale?.fees) : '', sold ? num(saleNet(c)) : '', sold ? num(saleProfit(c)) : '', sold ? c.sale?.where ?? '' : '',
-      SOURCES[c.source]?.label ?? (c.source === 'manual' ? 'Saisie à la main' : c.source ?? '')].map(cell).join(';');
+      SOURCES[c.source]?.label ?? (c.source === 'manual' ? 'Saisie à la main' : c.source ?? ''), (c.tags ?? []).join(', ')].map(cell).join(';');
   });
   const blob = new Blob(['﻿' + [head.map(cell).join(';'), ...rows].join('\r\n')], { type: 'text/csv;charset=utf-8' });
   return deliverFile(blob, `classeur-${today()}.csv`);
@@ -2589,7 +2666,8 @@ function renderProfile() {
   const { prof, cards, tab } = viewState;
   const mineKeys = new Set(owned().map(cardKey));
   const myWish = new Set(wishes().map(cardKey));
-  const list = cards.filter((c) => (tab === 'wish' ? c.list === 'wish' : c.list !== 'wish')).sort((a, b) => b.value - a.value);
+  const list = cards.filter((c) => (tab === 'wish' ? c.list === 'wish' : tab === 'trade' ? c.list !== 'wish' && c.tags?.length : c.list !== 'wish')).sort((a, b) => b.value - a.value);
+  const nTrade = cards.filter((c) => c.list !== 'wish' && c.tags?.length).length;
   const own = cards.filter((c) => c.list !== 'wish');
   const total = own.reduce((s2, c) => s2 + c.value * (c.qty || 1), 0);
   const isMe = sync.user?.uid === viewState.uid;
@@ -2597,9 +2675,10 @@ function renderProfile() {
     <div class="prof-head">${avatarOf(prof)}
       <div><h1>${esc(prof.name || 'Collectionneur')}</h1>
       <div class="prof-stats"><span><b>${eur(total)}</b></span><span><b>${own.reduce((s2, c) => s2 + (c.qty || 1), 0)}</b> cartes</span></div></div></div>
-    <div class="seg" id="prof-tabs"><button data-t="owned" class="${tab !== 'wish' ? 'on' : ''}">Classeur</button><button data-t="wish" class="${tab === 'wish' ? 'on' : ''}">Wishlist</button></div>
+    <div class="seg" id="prof-tabs"><button data-t="owned" class="${tab !== 'wish' ? 'on' : ''}">Classeur</button><button data-t="wish" class="${tab === 'wish' ? 'on' : ''}">Wishlist</button>${nTrade ? `<button data-t="trade" class="${tab === 'trade' ? 'on' : ''}">À vendre / échanger</button>` : ''}</div>
     ${list.length ? `<div class="binder-page"><div class="pockets">${list.map((c) => {
       const tag = !isMe && tab !== 'wish' && myWish.has(cardKey(c)) ? '<span class="qty" style="background:var(--foil)">ta wishlist</span>'
+        : c.tags?.length ? `<span class="qty tagged">${esc(c.tags.join(' · ').toLowerCase())}</span>`
         : !isMe && tab === 'wish' && mineKeys.has(cardKey(c)) ? '<span class="qty" style="background:var(--foil)">tu l’as</span>'
         : c.qty > 1 ? `<span class="qty">×${c.qty}</span>` : '';
       return `<button class="pocket" data-pc="${esc(c.uid)}" aria-label="${esc(c.name)}">${cardEl(c, { holo: c.value >= HOLO_FROM })}${tag}${c.value ? `<span class="tag">${eur(c.value * (c.qty || 1))}</span>` : ''}</button>`;
@@ -2958,6 +3037,15 @@ $('#binder').onclick = (e) => {
     if (sl) return onBinderSlot(Number(sl.dataset.slot));
     return;
   }
+  if (selection.on && (!prefs.binderMode || prefs.binderMode === 'cards')) {
+    const el = e.target.closest('[data-uid]');
+    if (!el) return;
+    const u = el.dataset.uid;
+    if (selection.uids.has(u)) selection.uids.delete(u); else selection.uids.add(u);
+    buzz(8);
+    el.classList.toggle('selected', selection.uids.has(u));
+    return renderSelBar();
+  }
   if (e.target.closest('[data-back]')) { setUI.open = null; setUI.filter = 'all'; return renderSets(); }
   const setBtn = e.target.closest('[data-set]');
   if (setBtn) { setUI.open = setBtn.dataset.set; setUI.filter = 'all'; window.scrollTo({ top: 0 }); return renderSets(); }
@@ -3202,6 +3290,8 @@ $('#scan-input').onchange = (e) => {
 };
 $('#refresh').onclick = () => refreshPrices();
 $('#export').onclick = openExportSheet;
+$('#select-toggle').onclick = () => { selection.on = !selection.on; selection.uids.clear(); renderBinder(); renderSelBar(); };
+$('#sel-bar').onclick = (e) => { const a = e.target.closest('[data-sel]')?.dataset.sel; if (a) openBulkTags(a === 'remove'); };
 $('#alerts-settings').onchange = (e) => { const k = e.target.dataset.al; if (k) setAlertOpt(k, e.target.checked); };
 $('#alerts-settings').onclick = (e) => { const t = e.target.closest('[data-th]'); if (t) setAlertOpt('threshold', Number(t.dataset.th)); };
 $('#alerts').onclick = async (e) => {
