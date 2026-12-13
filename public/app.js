@@ -35,7 +35,25 @@ const SOURCES = {
 const GAMES = ['Pokémon', 'Gundam', 'Dragon Ball', 'Autre'];
 const GAME_COLOR = { 'Pokémon': 'var(--g-pokemon)', Gundam: 'var(--g-gundam)', 'Dragon Ball': 'var(--g-db)', Autre: 'var(--g-autre)' };
 const LANGS = ['FR', 'JP', 'CN', 'EN', 'KR', 'Autre'];
-const CONDITIONS = ['NM', 'EX', 'GD', 'LP', 'PL', 'Gradée'];
+const CONDITIONS = ['NM', 'EX', 'GD', 'LP', 'PL'];
+// ---------- Cartes gradées ----------
+const GRADERS = ['PSA', 'CGC', 'BGS', 'PCA', 'Collect Aura', 'SGC', 'Autre'];
+const GRADES = ['10', '9.5', '9', '8.5', '8', '7.5', '7', '6.5', '6', '5.5', '5', '4.5', '4', '3.5', '3', '2.5', '2', '1.5', '1', 'Authentique'];
+const isGraded = (c) => !!c?.grading || c?.condition === 'Gradée';
+const gradeText = (c) => {
+  const g = c?.grading;
+  if (!g) return 'Gradée';
+  return [g.co && g.co !== 'Autre' ? g.co : '', g.grade].filter(Boolean).join(' ') || 'Gradée';
+};
+const CERT_URL = {
+  PSA: (n) => `https://www.psacard.com/cert/${encodeURIComponent(n)}`,
+  CGC: (n) => `https://www.cgccards.com/certlookup/${encodeURIComponent(n)}/`,
+};
+function slabLabel(c) {
+  const g = c.grading ?? {};
+  const top = g.grade === '10';
+  return `<span class="slab-label ${top ? 'ten' : ''}"><b>${esc(g.co && g.co !== 'Autre' ? g.co : 'Gradée')}</b><span>${esc(g.grade ?? '')}</span></span>`;
+}
 const HOLO_FROM = 20; // une carte cotée au-delà de 20 € reçoit le reflet holo dans le classeur
 
 // ---------- État ----------
@@ -203,7 +221,7 @@ function cardEl(c, { holo = false, cls = '' } = {}) {
   const inner = c.img
     ? `<img src="${esc(c.img)}" alt="${esc(c.name)}" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg',textContent:this.alt}))">`
     : `<div class="noimg">${esc(c.name)}</div>`;
-  return `<div class="tcg ${holo ? 'holo' : ''} ${cls}">${inner}</div>`;
+  return `<div class="tcg ${holo ? 'holo' : ''} ${isGraded(c) ? 'slab' : ''} ${cls}">${inner}${isGraded(c) ? slabLabel(c) : ''}</div>`;
 }
 
 // ---------- Courbe ----------
@@ -407,13 +425,13 @@ function bindScrub() {
 function renderBinder() {
   if (prefs.binderMode === 'sets') return renderSets();
   const mine = owned();
-  const games = ['Tous', ...GAMES.filter((g) => mine.some((c) => (c.game || 'Autre') === g))];
+  const games = ['Tous', ...GAMES.filter((g) => mine.some((c) => (c.game || 'Autre') === g)), ...(mine.some(isGraded) ? ['Gradées'] : [])];
   if (!games.includes(gameFilter)) gameFilter = 'Tous';
   $('#filters').innerHTML = games.map((g) => `<button data-g="${esc(g)}" class="${g === gameFilter ? 'on' : ''}">${esc(g)}</button>`).join('');
 
   const q = norm($('#filter-text').value).split(/\s+/).filter(Boolean);
-  const items = mine.filter((c) => (gameFilter === 'Tous' || (c.game || 'Autre') === gameFilter)
-    && q.every((t) => norm(`${c.name} ${c.set} ${c.number} ${c.lang}`).includes(t)));
+  const items = mine.filter((c) => (gameFilter === 'Tous' || (gameFilter === 'Gradées' ? isGraded(c) : (c.game || 'Autre') === gameFilter))
+    && q.every((t) => norm(`${c.name} ${c.set} ${c.number} ${c.lang} ${isGraded(c) ? gradeText(c) : ''}`).includes(t)));
   const sort = $('#sort').value;
   const by = {
     name: (a, b) => a.name.localeCompare(b.name),
@@ -438,7 +456,7 @@ function renderBinder() {
       <li data-uid="${c.uid}">
         ${c.img ? `<img class="thumb" src="${esc(c.img)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
         <div class="meta"><div class="name">${esc(c.name)}${c.qty > 1 ? ` <span class="hint">×${c.qty}</span>` : ''}</div>
-        <div class="sub">${esc(c.set)} ${esc(c.number ?? '')} · ${esc(c.lang)} · ${esc(c.condition)}</div></div>
+        <div class="sub">${esc(c.set)} ${esc(c.number ?? '')} · ${esc(c.lang)} · ${isGraded(c) ? `<b class="grade-chip">${esc(gradeText(c))}</b>` : esc(c.condition)}</div></div>
         <div class="amt">${unitEur(c) ? eur(lineEur(c)) : '—'}${gainOf(c) != null ? `<small class="${gainOf(c) >= 0 ? 'up' : 'down'}">${eur(gainOf(c), true)}</small>` : ''}</div>
       </li>`).join('')}</ul></div>`;
     return;
@@ -660,7 +678,7 @@ function marketHtml(c, row) {
   if (!a7 && !a30) return '';
   const delta = now && a30 ? ((now - a30) / a30) * 100 : null;
   const cell = (v, label) => `<div><span>${v ? eur(v) : '—'}</span><small>${label}</small></div>`;
-  return `<h3>Marché Cardmarket</h3>
+  return `<h3>Marché Cardmarket${isGraded(c) ? ' · carte brute' : ''}</h3>
     <div class="stat-row">${cell(a7, 'moyenne 7 jours')}${cell(a30, 'moyenne 30 jours')}
       <div><span class="${delta == null ? '' : delta >= 0 ? 'up' : 'down'}">${delta == null ? '—' : pct(delta)}</span><small>cote vs 30 jours</small></div></div>`;
 }
@@ -674,6 +692,28 @@ async function fillMarket(c) {
   } catch {}
 }
 
+// Cote de la carte brute (sans gradage), pour comparer avec la cote gradée
+const rawEur = (c) => (!c.price || typeof c.price.value !== 'number' ? 0 : c.price.currency === 'USD' ? c.price.value * meta.usdToEur : c.price.value);
+function costLabel(c) {
+  if (isGraded(c)) return typeof c.manualPrice === 'number' ? `cote ${esc(gradeText(c))}` : 'cote carte brute';
+  return `cote${c.price?.currency === 'USD' && typeof c.manualPrice !== 'number' ? ' (convertie)' : ''}`;
+}
+function gradedNote(c) {
+  if (!isGraded(c)) return '';
+  const raw = rawEur(c);
+  if (typeof c.manualPrice === 'number') {
+    return raw ? `<p class="hint graded-note">Carte brute : ${eur(raw)}, soit ×${(c.manualPrice / raw).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} grâce au gradage.</p>` : '';
+  }
+  return '<p class="hint graded-note">Il n’existe pas de cote gratuite pour les cartes gradées. Regarde les ventes récentes ci-dessous, puis indique la cote gradée avec Modifier.</p>';
+}
+function gradedLinks(c) {
+  if (!isGraded(c)) return '';
+  const g = c.grading ?? {};
+  const q = encodeURIComponent([c.name, c.number?.split('/')[0], g.co !== 'Autre' ? g.co : '', g.grade !== 'Authentique' ? g.grade : ''].filter(Boolean).join(' '));
+  const cert = g.cert && CERT_URL[g.co] ? `<a href="${CERT_URL[g.co](g.cert)}" target="_blank" rel="noopener">Vérifier le certificat</a>` : '';
+  return `<a href="https://www.ebay.fr/sch/i.html?_nkw=${q}&LH_Sold=1&LH_Complete=1" target="_blank" rel="noopener">Ventes eBay ${esc(gradeText(c))}</a>${cert}`;
+}
+
 function openSheet(c) {
   const wish = c.list === 'wish';
   const value = unitEur(c);
@@ -685,10 +725,10 @@ function openSheet(c) {
       ${cardEl(c, { holo: true, cls: 'big-card' })}
       <div class="sheet-title">
         <h2>${esc(c.name)}</h2>
-        <p>${esc(c.set)}${c.number ? ` · n° ${esc(c.number)}` : ''} · ${esc(c.lang)} · ${esc(c.condition)}${c.qty > 1 ? ` · ${c.qty} exemplaires` : ''}</p>
+        <p>${esc(c.set)}${c.number ? ` · n° ${esc(c.number)}` : ''} · ${esc(c.lang)} · ${isGraded(c) ? `<b class="grade-chip ${c.grading?.grade === '10' ? 'ten' : ''}">${esc(gradeText(c))}</b>${c.grading?.cert ? ` · certificat ${esc(c.grading.cert)}` : ''}` : esc(c.condition)}${c.qty > 1 ? ` · ${c.qty} exemplaires` : ''}</p>
       </div>
       <div class="stat-row">
-        <div><span>${value ? eur(value) : '—'}</span><small>cote${c.price?.currency === 'USD' && typeof c.manualPrice !== 'number' ? ' (convertie)' : ''}</small></div>
+        <div><span>${value ? eur(value) : '—'}</span><small>${costLabel(c)}</small></div>
         ${wish
           ? `<div><span>${typeof c.target === 'number' ? eur(c.target) : '—'}</span><small>objectif</small></div>`
           : `<div><span>${typeof c.buyPrice === 'number' ? eur(c.buyPrice) : '—'}</span><small>payé l'unité</small></div>`}
@@ -696,6 +736,7 @@ function openSheet(c) {
           ? `<div><span>${pts.length >= 2 ? pct(((pts.at(-1).v - pts[0].v) / pts[0].v) * 100) : '—'}</span><small>depuis l'ajout</small></div>`
           : `<div><span class="${gain == null ? '' : gain >= 0 ? 'up' : 'down'}">${gain == null ? '—' : eur(gain, true)}</span><small>plus-value</small></div>`}
       </div>
+      ${gradedNote(c)}
       ${pts.length >= 2 ? '<svg class="mini-chart" viewBox="0 0 340 70" preserveAspectRatio="none"></svg>' : ''}
       <div class="market" id="sheet-market" hidden></div>
       <div class="sheet-actions">
@@ -703,7 +744,7 @@ function openSheet(c) {
         <button class="btn ghost" data-act="edit">Modifier</button>
         ${!wish ? '<button class="btn ghost" data-act="more">+1 exemplaire</button>' : ''}
       </div>
-      <div class="links">${marketLink(c)}</div>
+      <div class="links">${marketLink(c)}${gradedLinks(c)}</div>
     </div>`;
   const svg = $('#sheet-body .mini-chart');
   if (svg) drawChart(svg, pts, { w: 340, h: 70, id: 'gmini' });
@@ -752,16 +793,32 @@ function openForm({ card, isNew, variants = [], title }) {
     <div class="grid2">
       <label class="field">Quantité
         <div class="stepper"><button type="button" data-step="-1" aria-label="Moins">−</button><input name="qty" inputmode="numeric" value="${card.qty || 1}"><button type="button" data-step="1" aria-label="Plus">+</button></div></label>
-      <label class="field">État<select name="condition">${opts(CONDITIONS, card.condition || 'NM')}</select></label>
+      <label class="field" id="cond-field" ${isGraded(card) ? 'hidden' : ''}>État<select name="condition">${opts(CONDITIONS, CONDITIONS.includes(card.condition) ? card.condition : 'NM')}</select></label>
       ${variants.length > 1 ? `<label class="field">Version<select name="variant">${opts(variants, card.variant)}</select></label>` : ''}
       <label class="field">Payé l'unité (€)<input name="buyPrice" inputmode="decimal" value="${val(card.buyPrice)}" placeholder="facultatif"></label>
       ${wish || isNew ? `<label class="field">Objectif wishlist (€)<input name="target" inputmode="decimal" value="${val(card.target)}" placeholder="prix visé"></label>` : ''}
-      <label class="field">Cote manuelle (€)<input name="manualPrice" inputmode="decimal" value="${val(card.manualPrice)}" placeholder="${manual ? 'ta propre estimation' : 'remplace la cote'}"></label>
+      <label class="field"><span id="manual-label">${isGraded(card) ? 'Cote gradée (€)' : 'Cote manuelle (€)'}</span><input name="manualPrice" inputmode="decimal" value="${val(card.manualPrice)}" placeholder="${isGraded(card) ? 'prix d’une vente récente' : manual ? 'ta propre estimation' : 'remplace la cote'}"></label>
+    </div>
+    <div class="grading ${isGraded(card) ? 'on' : ''}">
+      <label class="switch"><span><strong>Carte gradée</strong><br><span class="hint">PSA, CGC, BGS, PCA…</span></span><input type="checkbox" name="graded" ${isGraded(card) ? 'checked' : ''}></label>
+      <div class="grid2 grading-fields">
+        <label class="field">Société<select name="gradeCo">${opts(GRADERS, card.grading?.co || 'PSA')}</select></label>
+        <label class="field">Note<select name="grade">${opts(GRADES, card.grading?.grade || '10')}</select></label>
+        <label class="field span2">N° de certificat<input name="cert" inputmode="numeric" autocomplete="off" value="${esc(card.grading?.cert ?? '')}" placeholder="facultatif, sur l’étiquette"></label>
+      </div>
     </div>`;
   $('#dlg-actions').innerHTML = isNew
     ? '<button value="wish" class="btn ghost">Mettre en wishlist</button><button value="ok" class="btn foil">Ranger dans le classeur</button>'
     : '<button value="delete" class="btn danger" formnovalidate>Retirer</button><button value="ok" class="btn">Enregistrer</button>';
 
+  const gradedBox = $('#dlg-form input[name=graded]');
+  gradedBox.onchange = () => {
+    const on = gradedBox.checked;
+    $('#dlg-form .grading').classList.toggle('on', on);
+    $('#cond-field').hidden = on;
+    $('#manual-label').textContent = on ? 'Cote gradée (€)' : 'Cote manuelle (€)';
+    $('#dlg-form input[name=manualPrice]').placeholder = on ? 'prix d’une vente récente' : manual ? 'ta propre estimation' : 'remplace la cote';
+  };
   $('#dlg-body').onclick = (e) => {
     const step = e.target.closest('[data-step]');
     if (!step) return;
@@ -794,6 +851,13 @@ function openForm({ card, isNew, variants = [], title }) {
       card.qty = Math.max(1, parseInt(f.get('qty'), 10) || 1);
       card.buyPrice = num(f.get('buyPrice'));
       card.manualPrice = num(f.get('manualPrice'));
+      if (f.get('graded')) {
+        card.grading = { co: f.get('gradeCo'), grade: f.get('grade'), ...(String(f.get('cert') ?? '').trim() ? { cert: String(f.get('cert')).trim() } : {}) };
+        card.condition = 'Gradée';
+      } else {
+        delete card.grading;
+        if (card.condition === 'Gradée') card.condition = 'NM';
+      }
       if (f.has('target')) card.target = num(f.get('target'));
       if (isNew) card.list = action === 'wish' ? 'wish' : undefined;
       if (card.prices) {

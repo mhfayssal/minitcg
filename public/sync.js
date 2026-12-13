@@ -71,9 +71,10 @@ export function publicCard(c, valueEur) {
     rarity: c.rarity ?? '', img: c.img ?? '', game: c.game ?? 'Autre', lang: c.lang ?? '', qty: c.qty || 1,
     condition: c.condition ?? '', variant: c.variant ?? '', list: c.list === 'wish' ? 'wish' : 'owned',
     value: Math.round((valueEur || 0) * 100) / 100, addedAt: c.addedAt ?? 0,
+    grading: c.grading ? { co: c.grading.co ?? '', grade: c.grading.grade ?? '' } : null,
   });
 }
-const PROJ_VERSION = 1;
+const PROJ_VERSION = 2; // 2 : ajout du gradage
 
 export function createSync({ getCollection, getHistory, applyRemote, onState, project, getProfile }) {
   let user = null;
