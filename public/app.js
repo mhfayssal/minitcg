@@ -383,6 +383,7 @@ function bindScrub() {
 
 // ---------- Classeur ----------
 function renderBinder() {
+  if (prefs.binderMode === 'sets') return renderSets();
   const mine = owned();
   const games = ['Tous', ...GAMES.filter((g) => mine.some((c) => (c.game || 'Autre') === g))];
   if (!games.includes(gameFilter)) gameFilter = 'Tous';
@@ -404,6 +405,7 @@ function renderBinder() {
   const binder = $('#binder');
   const list = prefs.layout === 'list';
   binder.classList.toggle('list', list);
+  $('#layout-toggle').classList.remove('hidden');
   $('#layout-toggle').textContent = list ? '▦' : '☰';
   if (!items.length) {
     binder.innerHTML = `<p class="empty">${mine.length ? 'Aucune carte ne correspond.' : 'Ton classeur est vide. Le bouton + permet de scanner ou chercher une carte.'}</p>`;
@@ -431,6 +433,137 @@ function renderBinder() {
           ${unitEur(c) ? `<span class="tag">${eur(lineEur(c))}</span>` : ''}
         </button>`).join('')}</div>
     </div>`).join('');
+}
+
+// ---------- Collections : progression par extension ----------
+const setUI = { open: null, filter: 'all', sort: 'progress' };
+const catalogCache = new WeakMap(); // index → { byRef, bySet }
+function catalogOf(idx) {
+  if (!idx) return null;
+  let c = catalogCache.get(idx);
+  if (!c) {
+    const byRef = new Map(), bySet = new Map();
+    for (const r of idx.cards) {
+      byRef.set(r[0], r);
+      if (!bySet.has(r[2])) bySet.set(r[2], []);
+      bySet.get(r[2]).push(r);
+    }
+    c = { byRef, bySet };
+    catalogCache.set(idx, c);
+  }
+  return c;
+}
+const firstNum = (n) => parseInt(String(n ?? '').match(/\d+/)?.[0] ?? '0', 10);
+const rowPrice = (key, r) => { const v = Object.values(r[5] ?? {})[0]; return typeof v === 'number' ? v * meta.usdToEur : 0; };
+
+async function buildSets() {
+  const mine = owned();
+  const sources = [...new Set(mine.map((c) => c.source))].filter((sKey) => SOURCES[sKey]);
+  await Promise.all(sources.map((sKey) => loadIndex(sKey).catch(() => null)));
+  const groups = new Map();
+  for (const c of mine) {
+    const cat = catalogOf(idxLoaded[c.source]);
+    const row = cat?.byRef.get(c.refId);
+    const name = row ? row[2] : (c.set || 'Sans extension');
+    const key = `${c.source}|${name}`;
+    if (!groups.has(key)) groups.set(key, { key, source: c.source, name, game: c.game || 'Autre', lang: c.lang, cards: [], catalog: cat?.bySet.get(name) ?? null });
+    groups.get(key).cards.push(c);
+  }
+  return [...groups.values()].map((g) => {
+    const ownedRefs = new Set(g.cards.map((c) => c.refId));
+    const have = g.catalog ? g.catalog.filter((r) => ownedRefs.has(r[0])).length : g.cards.length;
+    const total = g.catalog?.length ?? null;
+    const value = g.cards.reduce((sum, c) => sum + lineEur(c), 0);
+    const missingValue = g.catalog ? g.catalog.filter((r) => !ownedRefs.has(r[0])).reduce((sum, r) => sum + rowPrice(g.source, r), 0) : 0;
+    return { ...g, have, total, pct: total ? have / total : null, value, missingValue, last: Math.max(...g.cards.map((c) => c.addedAt || 0)) };
+  });
+}
+
+async function renderSets() {
+  const binder = $('#binder');
+  binder.classList.remove('list');
+  $('#layout-toggle').classList.add('hidden');
+  const sortSel = $('#sort');
+  if (sortSel.dataset.mode !== 'sets') {
+    sortSel.dataset.mode = 'sets';
+    sortSel.innerHTML = '<option value="progress">Les plus complètes</option><option value="recent">Ajout récent</option><option value="value">Les plus chères</option><option value="name">Nom</option>';
+    sortSel.value = setUI.sort;
+  }
+  if (!owned().length) { binder.innerHTML = '<p class="empty">Ajoute des cartes pour voir tes collections se remplir.</p>'; return; }
+  if (!binder.querySelector('.set-row, .set-head')) binder.innerHTML = '<p class="hint">Calcul des collections…</p>';
+  const sets = await buildSets();
+  if (prefs.binderMode !== 'sets') return;
+  const games = ['Tous', ...GAMES.filter((g) => sets.some((x) => x.game === g))];
+  if (!games.includes(gameFilter)) gameFilter = 'Tous';
+  $('#filters').innerHTML = games.map((g) => `<button data-g="${esc(g)}" class="${g === gameFilter ? 'on' : ''}">${esc(g)}</button>`).join('');
+  if (setUI.open) {
+    const set = sets.find((x) => x.key === setUI.open);
+    if (set) return renderSetDetail(set);
+    setUI.open = null;
+  }
+  const q = norm($('#filter-text').value).split(/\s+/).filter(Boolean);
+  const list = sets.filter((x) => (gameFilter === 'Tous' || x.game === gameFilter) && q.every((t) => norm(`${x.name} ${x.lang}`).includes(t)));
+  setUI.sort = sortSel.value || 'progress';
+  const by = {
+    progress: (a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.have - a.have,
+    recent: (a, b) => b.last - a.last,
+    value: (a, b) => b.value - a.value,
+    name: (a, b) => a.name.localeCompare(b.name),
+  }[setUI.sort];
+  list.sort(by);
+  binder.innerHTML = list.length ? list.map((x) => {
+    const top = [...x.cards].sort((a, b) => unitEur(b) - unitEur(a)).slice(0, 3);
+    const done = x.total && x.have >= x.total;
+    return `<button class="set-row" data-set="${esc(x.key)}">
+      <span class="thumbs">${top.map((c) => (c.img ? `<img src="${esc(c.img)}" alt="" loading="lazy">` : '<span></span>')).join('')}</span>
+      <span class="meta"><span class="name">${esc(x.name)}</span>
+        <span class="sub">${esc(SOURCES[x.source]?.label ?? x.game)}${x.total ? ` · ${x.have} / ${x.total}` : ` · ${x.have} carte${x.have > 1 ? 's' : ''}`}</span>
+        ${x.total ? `<span class="progress ${done ? 'done' : ''}"><i style="width:${Math.max(2, Math.round(x.pct * 100))}%"></i></span>` : ''}</span>
+      <span class="amt">${eur(x.value)}${x.total ? `<small>${done ? 'complète' : `${Math.round(x.pct * 100)} %`}</small>` : ''}</span>
+    </button>`;
+  }).join('') : '<p class="empty">Aucune collection ne correspond.</p>';
+}
+
+function renderSetDetail(set) {
+  const binder = $('#binder');
+  const ownedBy = new Map(set.cards.map((c) => [c.refId, c]));
+  const wished = new Set(wishes().filter((c) => c.source === set.source).map((c) => c.refId));
+  let rows = set.catalog ? [...set.catalog].sort((a, b) => firstNum(a[3]) - firstNum(b[3]) || String(a[3]).localeCompare(String(b[3]))) : null;
+  const missing = rows ? rows.filter((r) => !ownedBy.has(r[0])).length : 0;
+  if (rows && setUI.filter === 'owned') rows = rows.filter((r) => ownedBy.has(r[0]));
+  if (rows && setUI.filter === 'missing') rows = rows.filter((r) => !ownedBy.has(r[0]));
+  const done = set.total && set.have >= set.total;
+  const pocketOwned = (c) => `<button class="pocket" data-uid="${c.uid}" aria-label="${esc(c.name)}">
+      ${cardEl(c, { holo: unitEur(c) >= HOLO_FROM })}${c.qty > 1 ? `<span class="qty">×${c.qty}</span>` : ''}${unitEur(c) ? `<span class="tag">${eur(lineEur(c))}</span>` : ''}</button>`;
+  const grid = rows
+    ? rows.map((r, i) => {
+      const c = ownedBy.get(r[0]);
+      if (c) return pocketOwned(c);
+      const row = rowFromIndex(set.source, r);
+      return `<button class="pocket missing" data-row="${i}" aria-label="${esc(r[1])}, manquante">
+        ${cardEl({ name: r[1], img: row.img })}<span class="num">${esc(String(r[3]).split('/')[0])}</span>
+        ${wished.has(r[0]) ? '<span class="wishmark">wishlist</span>' : '<span class="plus">+</span>'}</button>`;
+    }).join('')
+    : set.cards.map(pocketOwned).join('');
+  binder.innerHTML = `
+    <div class="set-head">
+      <button class="back-link" data-back="1">← Collections</button>
+      <h2>${esc(set.name)}</h2>
+      <span class="hint">${esc(SOURCES[set.source]?.label ?? set.game)}</span>
+      ${set.total ? `<div class="progress ${done ? 'done' : ''}"><i style="width:${Math.max(2, Math.round(set.pct * 100))}%"></i></div>` : ''}
+    </div>
+    <div class="set-stats">
+      <div><span>${set.total ? `${set.have} / ${set.total}` : set.have}</span><small>${set.total ? (done ? 'complète' : `${Math.round(set.pct * 100)} % possédées`) : 'cartes'}</small></div>
+      <div><span>${eur(set.value)}</span><small>valeur</small></div>
+      <div><span>${set.total ? missing : '—'}</span><small>${set.missingValue ? `manquantes ≈ ${eur(set.missingValue)}` : 'manquantes'}</small></div>
+    </div>
+    ${set.catalog ? `<div class="chips" id="set-filter">
+      <button data-f="all" class="${setUI.filter === 'all' ? 'on' : ''}">Toutes</button>
+      <button data-f="owned" class="${setUI.filter === 'owned' ? 'on' : ''}">Possédées</button>
+      <button data-f="missing" class="${setUI.filter === 'missing' ? 'on' : ''}">Manquantes</button></div>` : '<p class="hint">Pas de liste officielle pour cette extension : seules tes cartes sont affichées.</p>'}
+    <div class="binder-page"><div class="pockets">${grid || '<p class="empty">Rien à afficher.</p>'}</div></div>`;
+  binder._setRows = rows;
+  binder._set = set;
 }
 
 // ---------- Wishlist ----------
@@ -1575,7 +1708,36 @@ const openByUid = (e) => {
   if (c) openSheet(c);
 };
 $('#movers').onclick = openByUid;
-$('#binder').onclick = openByUid;
+$('#binder').onclick = (e) => {
+  if (e.target.closest('[data-back]')) { setUI.open = null; setUI.filter = 'all'; return renderSets(); }
+  const setBtn = e.target.closest('[data-set]');
+  if (setBtn) { setUI.open = setBtn.dataset.set; setUI.filter = 'all'; window.scrollTo({ top: 0 }); return renderSets(); }
+  const f = e.target.closest('[data-f]');
+  if (f) { setUI.filter = f.dataset.f; return renderSets(); }
+  const miss = e.target.closest('[data-row]');
+  if (miss) {
+    const b = $('#binder');
+    const r = b._setRows?.[Number(miss.dataset.row)];
+    if (r) addFromResult(rowFromIndex(b._set.source, r));
+    return;
+  }
+  openByUid(e);
+};
+$('#binder-mode').onclick = (e) => {
+  const b = e.target.closest('[data-m]');
+  if (!b) return;
+  prefs.binderMode = b.dataset.m;
+  setUI.open = null;
+  savePrefs();
+  document.querySelectorAll('#binder-mode [data-m]').forEach((x) => x.classList.toggle('on', x === b));
+  const sortSel = $('#sort');
+  if (prefs.binderMode === 'cards' && sortSel.dataset.mode === 'sets') {
+    sortSel.dataset.mode = 'cards';
+    sortSel.innerHTML = '<option value="value">Les plus chères</option><option value="recent">Ajout récent</option><option value="gain">Meilleure plus-value</option><option value="name">Nom</option><option value="set">Set</option>';
+  }
+  renderBinder();
+};
+document.querySelectorAll('#binder-mode [data-m]').forEach((x) => x.classList.toggle('on', x.dataset.m === (prefs.binderMode || 'cards')));
 $('#wishlist').onclick = openByUid;
 
 $('#periods').onclick = (e) => {
