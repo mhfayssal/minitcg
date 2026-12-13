@@ -3,6 +3,7 @@ import { scanCard, thumbnail, rankByImage, LiveScanner, readCjkName, imageHashes
 import { buildIndex, searchIndex, isSure, MAYBE_D } from './phash.js';
 import { createSync, publicCard } from './sync.js';
 import * as social from './social.js';
+import { makeDex, GEN_LABELS } from './dex.js';
 
 // ---------- Stockage ----------
 const dbp = new Promise((res, rej) => {
@@ -63,6 +64,7 @@ function slabLabel(c) {
   const top = g.grade === '10';
   return `<span class="slab-label ${top ? 'ten' : ''}"><b>${esc(coName(g) || 'Gradée')}</b><span>${esc(g.grade ?? '')}</span></span>`;
 }
+const GRIDS = { '3×3': [3, 3], '4×3': [4, 3], '4×4': [4, 4] }; // colonnes × lignes d'une page de classeur
 const HOLO_FROM = 20; // une carte cotée au-delà de 20 € reçoit le reflet holo dans le classeur
 
 // ---------- État ----------
@@ -453,6 +455,8 @@ function bindScrub() {
 
 // ---------- Classeur ----------
 function renderBinder() {
+  $('#sort').hidden = prefs.binderMode === 'binders';
+  if (prefs.binderMode === 'binders') return renderBinders();
   if (prefs.binderMode === 'sets') return renderSets();
   if (prefs.binderMode === 'sold') return renderSold();
   const mine = owned();
@@ -681,6 +685,392 @@ function renderSetDetail(set) {
     <div class="binder-page"><div class="pockets">${grid || '<p class="empty">Rien à afficher.</p>'}</div></div>`;
   binder._setRows = rows;
   binder._set = set;
+}
+
+
+// ---------- Classeurs modèles : Pokédex, Légendaires, Master Set, vitrine ----------
+let binders = (await load('binders')) ?? [];
+const liveBinders = () => binders.filter((b) => !b.deleted);
+const saveBinders = () => save('binders', binders).then(() => sync?.schedule());
+let dexP = null;
+const loadDex = () => (dexP ??= fetch('pokedex.json').then((r) => r.json()).then(makeDex).catch((e) => { dexP = null; throw e; }));
+const speciesCache = new Map();
+const speciesOfName = (dex, name) => {
+  let ids = speciesCache.get(name);
+  if (!ids) { ids = dex.speciesOf(name); speciesCache.set(name, ids); }
+  return ids;
+};
+const sprite = (id) => `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${id}.png`;
+const dexNo = (id) => `#${String(id).padStart(3, '0')}`;
+const TEMPLATES = {
+  dex: { label: 'Pokédex', desc: 'Une pochette par Pokémon, dans l’ordre du Pokédex. Tout le Pokédex ou une seule génération.' },
+  legend: { label: 'Légendaires et Fabuleux', desc: 'Les 94 Pokémon légendaires et fabuleux, du n°144 au n°1025.' },
+  master: { label: 'Master Set d’un Pokémon', desc: 'Toutes les cartes d’un Pokémon dans un catalogue : Dracaufeu, Pikachu, Évoli…' },
+  free: { label: 'Vitrine', desc: 'Pages libres : tu ranges les cartes de ton choix, dans l’ordre que tu veux.' },
+};
+const BINDER_COLORS = ['#d9534f', '#e8a33d', '#3fa37c', '#3f7fd9', '#7d62e8', '#3a3650'];
+const MASTER_SOURCES = ['pokemon-fr', 'pokemon-en', 'pokemon-jp', 'pokemon-cn'];
+const binderUI = { open: null, filter: 'all' };
+
+function binderSubtitle(b, dex) {
+  if (b.kind === 'dex') return `${b.gen ? `Génération ${b.gen} · ${GEN_LABELS[b.gen - 1]}` : 'Pokédex national'}${b.lang && b.lang !== 'all' ? ` · cartes ${b.lang}` : ''}`;
+  if (b.kind === 'legend') return `Légendaires et Fabuleux${b.lang && b.lang !== 'all' ? ` · cartes ${b.lang}` : ''}`;
+  if (b.kind === 'master') return `Master Set · ${SOURCES[b.source]?.label ?? ''}`;
+  return 'Vitrine';
+}
+
+// Pochettes d'un classeur : { key, card (possédée) | null, species, row, cands, gen }
+async function binderSlots(b) {
+  if (b.kind === 'free') {
+    const byUid = new Map(owned().map((c) => [c.uid, c]));
+    return (b.slots ?? []).map((u, i) => ({ key: `f${i}`, index: i, card: (u && byUid.get(u)) || null }));
+  }
+  const dex = await loadDex();
+  if (b.kind === 'master') {
+    const idx = await loadIndex(b.source);
+    const mine = new Map(owned().filter((c) => c.source === b.source).map((c) => [c.refId, c]));
+    return idx.cards
+      .filter((r) => speciesOfName(dex, `${r[1]} ${r[6] ?? ''}`).includes(b.species))
+      .map((r, i) => ({ key: `r${r[0]}`, row: r, card: mine.get(r[0]) ?? null, index: i }));
+  }
+  const list = dex.species.filter((s) => (b.kind === 'legend' ? s.flag > 0 : !b.gen || s.gen === b.gen));
+  const want = new Set(list.map((s) => s.id));
+  const bySpecies = new Map();
+  for (const c of owned()) {
+    if (isSealed(c) || (c.game && c.game !== 'Pokémon')) continue;
+    if (b.lang && b.lang !== 'all' && c.lang !== b.lang) continue;
+    const id = speciesOfName(dex, c.name)[0];
+    if (!want.has(id)) continue;
+    if (!bySpecies.has(id)) bySpecies.set(id, []);
+    bySpecies.get(id).push(c);
+  }
+  return list.map((s, i) => {
+    const cands = (bySpecies.get(s.id) ?? []).sort((x, y) => unitEur(y) - unitEur(x));
+    const picked = b.picks?.[s.id] && cands.find((c) => c.uid === b.picks[s.id]);
+    return { key: `s${s.id}`, species: s, cands, card: picked || cands[0] || null, index: i, gen: s.gen };
+  });
+}
+
+function binderStats(b, slots) {
+  if (b.kind === 'free') {
+    const filled = slots.filter((s) => s.card);
+    return { have: filled.length, total: null, value: filled.reduce((a, s) => a + unitEur(s.card), 0), pct: null };
+  }
+  const have = slots.filter((s) => s.card).length;
+  const value = slots.reduce((a, s) => a + (s.card ? unitEur(s.card) : 0), 0);
+  return { have, total: slots.length, value, pct: slots.length ? have / slots.length : 0 };
+}
+
+async function renderBinders() {
+  const box = $('#binder');
+  box.classList.remove('list');
+  $('#layout-toggle').classList.add('hidden');
+  $('#filters').innerHTML = '';
+  if (binderUI.open) {
+    const b = liveBinders().find((x) => x.id === binderUI.open);
+    if (b) return renderBinderDetail(b);
+    binderUI.open = null;
+  }
+  const list = liveBinders().sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  const newBtn = `<button class="page-cta new-binder" data-newbinder="1"><span class="nb-plus" aria-hidden="true">+</span><span><strong>Nouveau classeur</strong><small>Pokédex, Légendaires, Master Set ou vitrine libre</small></span></button>`;
+  if (!list.length) {
+    box.innerHTML = `${newBtn}<p class="empty">Un classeur modèle a déjà ses pochettes prévues : tu vois d’un coup d’œil ce que tu as et ce qui manque. Les cartes de ton classeur s’y rangent toutes seules.</p>`;
+    return;
+  }
+  if (!box.querySelector('.bdr-row')) box.innerHTML = `${newBtn}<p class="hint">Calcul des classeurs…</p>`;
+  let rows;
+  try {
+    rows = await Promise.all(list.map(async (b) => {
+      const slots = await binderSlots(b).catch(() => []);
+      return { b, slots, st: binderStats(b, slots) };
+    }));
+  } catch (e) { box.innerHTML = `${newBtn}<p class="empty">${esc(e.message)}</p>`; return; }
+  if (prefs.binderMode !== 'binders' || binderUI.open) return;
+  box.innerHTML = newBtn + rows.map(({ b, slots, st }) => {
+    const top = slots.filter((s) => s.card).sort((x, y) => unitEur(y.card) - unitEur(x.card)).slice(0, 3).map((s) => s.card);
+    const done = st.total && st.have >= st.total;
+    return `<button class="bdr-row" data-binder="${esc(b.id)}" style="--cover:${esc(b.color || BINDER_COLORS[3])}">
+      <span class="bdr-cover"><span class="thumbs">${top.map((c) => (c.img ? `<img src="${esc(c.img)}" alt="" loading="lazy">` : '<span></span>')).join('')}</span></span>
+      <span class="meta"><span class="name">${esc(b.name)}</span>
+        <span class="sub">${esc(binderSubtitle(b))} · ${st.total ? `${st.have} / ${st.total}` : `${st.have} carte${st.have > 1 ? 's' : ''}`}</span>
+        ${st.total ? `<span class="progress ${done ? 'done' : ''}"><i style="width:${Math.max(2, Math.round(st.pct * 100))}%"></i></span>` : ''}</span>
+      <span class="amt">${eur(st.value)}${st.total ? `<small>${done ? 'complet' : `${Math.round(st.pct * 100)} %`}</small>` : ''}</span>
+    </button>`;
+  }).join('');
+}
+
+function pocketHTML(b, s, dex) {
+  const c = s.card;
+  if (c) {
+    const more = s.cands?.length > 1 ? `<span class="qty">${s.cands.length} cartes</span>` : c.qty > 1 ? `<span class="qty">×${c.qty}</span>` : '';
+    return `<button class="pocket" data-slot="${s.index}" aria-label="${esc(c.name)}">
+      ${cardEl(c, { holo: unitEur(c) >= HOLO_FROM })}${more}${unitEur(c) ? `<span class="tag">${eur(unitEur(c))}</span>` : ''}</button>`;
+  }
+  if (s.species) {
+    const name = dex.label(s.species, b.lang === 'all' ? 'FR' : b.lang);
+    return `<button class="pocket missing ghost" data-slot="${s.index}" aria-label="${esc(name)}, manquant">
+      <div class="tcg"><img class="sprite" src="${sprite(s.species.id)}" alt="" loading="lazy" onerror="this.remove()"></div>
+      <span class="gnum">${dexNo(s.species.id)}</span><span class="gname">${esc(name)}</span></button>`;
+  }
+  if (s.row) {
+    const row = rowFromIndex(b.source, s.row);
+    const price = rowPrice(b.source, s.row);
+    return `<button class="pocket missing" data-slot="${s.index}" aria-label="${esc(s.row[1])}, manquante">
+      ${cardEl({ name: s.row[1], img: row.img })}<span class="num">${esc(String(s.row[3]).split('/')[0])}</span>
+      <span class="plus">+</span>${price ? `<span class="tag">${eur(price)}</span>` : ''}</button>`;
+  }
+  return `<button class="pocket empty-slot" data-slot="${s.index}" aria-label="Pochette vide"><div class="tcg"></div><span class="plus">+</span></button>`;
+}
+
+async function renderBinderDetail(b) {
+  const box = $('#binder');
+  const [cols, rowsN] = GRIDS[b.grid] ?? GRIDS['3×3'];
+  const per = cols * rowsN;
+  let slots, dex;
+  try { [slots, dex] = await Promise.all([binderSlots(b), b.kind === 'free' ? null : loadDex()]); } catch (e) { box.innerHTML = `<p class="empty">${esc(e.message)}</p>`; return; }
+  if (b.kind === 'free') {
+    // toujours une page vide au bout pour ranger la suivante
+    const filled = slots.reduce((m, s, i) => (s.card ? i + 1 : m), 0);
+    const len = Math.max(per, Math.ceil((filled + 1) / per) * per);
+    while (slots.length < len) slots.push({ key: `f${slots.length}`, index: slots.length, card: null });
+    slots.length = len;
+  }
+  box._slots = slots; box._b = b;
+  const st = binderStats(b, slots);
+  const q = norm($('#filter-text').value).split(/\s+/).filter(Boolean);
+  const label = (s) => (s.card ? s.card.name : s.species ? `${s.species.fr} ${s.species.en} ${s.species.id}` : s.row ? `${s.row[1]} ${s.row[2]}` : '');
+  let shown = slots;
+  if (binderUI.filter === 'owned') shown = shown.filter((s) => s.card);
+  if (binderUI.filter === 'missing') shown = shown.filter((s) => !s.card);
+  if (q.length) shown = shown.filter((s) => q.every((t) => norm(label(s)).includes(t)));
+  const flat = shown !== slots;
+
+  // pages : à plat si filtré ; sinon par page du classeur (une nouvelle page à chaque génération pour le Pokédex complet)
+  let pagesHTML = '';
+  if (flat) {
+    pagesHTML = `<div class="binder-page"><div class="pockets" style="--cols:${cols}">${shown.map((s) => pocketHTML(b, s, dex)).join('') || '<p class="empty">Rien à afficher.</p>'}</div></div>`;
+  } else {
+    const groups = [];
+    if (b.kind === 'dex' && !b.gen) {
+      for (const s of slots) {
+        if (!groups.length || groups.at(-1).gen !== s.gen) groups.push({ gen: s.gen, items: [] });
+        groups.at(-1).items.push(s);
+      }
+    } else groups.push({ items: slots });
+    let n = 0;
+    const total = groups.reduce((a, g) => a + Math.ceil(g.items.length / per), 0);
+    for (const g of groups) {
+      if (g.gen) {
+        const have = g.items.filter((s) => s.card).length;
+        pagesHTML += `<h3 class="gen-head" id="gen-${g.gen}">Génération ${g.gen} · ${GEN_LABELS[g.gen - 1]} <small>${have} / ${g.items.length}</small></h3>`;
+      }
+      for (let i = 0; i < g.items.length; i += per) {
+        n++;
+        pagesHTML += `<div class="binder-page">${total > 1 ? `<p>Page ${n} sur ${total}</p>` : ''}
+          <div class="pockets" style="--cols:${cols}">${g.items.slice(i, i + per).map((s) => pocketHTML(b, s, dex)).join('')}</div></div>`;
+      }
+    }
+  }
+  const done = st.total && st.have >= st.total;
+  const missVal = b.kind === 'master' ? slots.filter((s) => !s.card).reduce((a, s) => a + rowPrice(b.source, s.row), 0) : 0;
+  box.innerHTML = `
+    <div class="set-head bdr-head" style="--cover:${esc(b.color || BINDER_COLORS[3])}">
+      <div class="bdr-top"><button class="back-link" data-bback="1">← Classeurs</button><button class="back-link" data-bedit="1">Modifier</button></div>
+      <h2>${esc(b.name)}</h2>
+      <span class="hint">${esc(binderSubtitle(b))} · pages ${esc(b.grid || '3×3')}</span>
+      ${st.total ? `<div class="progress ${done ? 'done' : ''}"><i style="width:${Math.max(2, Math.round(st.pct * 100))}%"></i></div>` : ''}
+    </div>
+    <div class="set-stats">
+      <div><span>${st.total ? `${st.have} / ${st.total}` : st.have}</span><small>${st.total ? (done ? 'complet' : `${Math.round(st.pct * 100)} % rempli`) : `carte${st.have > 1 ? 's' : ''} rangée${st.have > 1 ? 's' : ''}`}</small></div>
+      <div><span>${eur(st.value)}</span><small>valeur</small></div>
+      <div><span>${st.total ? st.total - st.have : Math.ceil(slots.length / per)}</span><small>${st.total ? (missVal ? `manquantes ≈ ${eur(missVal)}` : 'manquants') : `page${slots.length > per ? 's' : ''}`}</small></div>
+    </div>
+    ${b.kind !== 'free' ? `<div class="chips" id="bdr-filter">
+      <button data-bf="all" class="${binderUI.filter === 'all' ? 'on' : ''}">Tout</button>
+      <button data-bf="owned" class="${binderUI.filter === 'owned' ? 'on' : ''}">Rangés</button>
+      <button data-bf="missing" class="${binderUI.filter === 'missing' ? 'on' : ''}">Manquants</button></div>` : '<p class="hint">Touche une pochette vide pour y ranger une carte.</p>'}
+    ${b.kind === 'dex' && !b.gen && !flat ? `<div class="chips gen-jump">${GEN_LABELS.map((g, i) => `<button data-gen="${i + 1}">${i + 1}</button>`).join('')}</div>` : ''}
+    ${pagesHTML}`;
+}
+
+// --- Création / modification ---
+let draft = null;
+function openBinderForm(existing) {
+  draft = existing
+    ? { ...existing }
+    : { id: uid(), kind: 'dex', gen: 0, lang: 'all', source: 'pokemon-fr', species: null, speciesText: '', grid: '3×3', color: BINDER_COLORS[liveBinders().length % BINDER_COLORS.length], name: '', nameEdited: false, slots: [], picks: {} };
+  draft.isNew = !existing;
+  loadDex().then(() => renderBinderForm()).catch(() => renderBinderForm());
+  renderBinderForm();
+  $('#sheet').showModal();
+}
+async function autoName(d) {
+  if (d.nameEdited) return d.name;
+  if (d.kind === 'dex') return d.gen ? `Pokédex de ${GEN_LABELS[d.gen - 1]}` : 'Pokédex national';
+  if (d.kind === 'legend') return 'Légendaires et Fabuleux';
+  if (d.kind === 'master') {
+    const s = d.species && (await loadDex()).byId.get(d.species);
+    return s ? `Master Set ${s.fr}` : 'Master Set';
+  }
+  return 'Ma vitrine';
+}
+async function renderBinderForm() {
+  if (!draft) return;
+  const d = draft;
+  const dex = dexP ? await loadDex().catch(() => null) : null;
+  if (!d.nameEdited) d.name = await autoName(d);
+  const chips = (attr, items, cur) => items.map(([v, l]) => `<button type="button" data-${attr}="${esc(v)}" class="${String(v) === String(cur) ? 'on' : ''}" aria-pressed="${String(v) === String(cur)}">${esc(l)}</button>`).join('');
+  const sp = d.species && dex?.byId.get(d.species);
+  $('#sheet-body').innerHTML = `
+    <div class="sheet-inner bdr-form"><div class="grabber"></div>
+      <h2>${d.isNew ? 'Nouveau classeur' : 'Modifier le classeur'}</h2>
+      ${d.isNew ? `<div class="tpl-list">${Object.entries(TEMPLATES).map(([k, t]) => `
+        <button type="button" class="tpl ${d.kind === k ? 'on' : ''}" data-kind="${k}" aria-pressed="${d.kind === k}">
+          <span class="tpl-ico tpl-${k}" aria-hidden="true"></span><span><strong>${esc(t.label)}</strong><small>${esc(t.desc)}</small></span></button>`).join('')}</div>` : ''}
+      ${d.kind === 'dex' ? `<label class="lbl">Génération</label><div class="chips wrap">${chips('gen', [[0, 'Toutes'], ...GEN_LABELS.map((g, i) => [i + 1, `${i + 1} · ${g}`])], d.gen)}</div>` : ''}
+      ${d.kind === 'dex' || d.kind === 'legend' ? `<label class="lbl">Cartes à ranger</label><div class="chips wrap">${chips('lang', [['all', 'Toutes langues'], ['FR', 'FR'], ['EN', 'EN'], ['JP', 'JP'], ['CN', 'CN']], d.lang)}</div>
+        <p class="hint small">Dans chaque pochette, ta carte la plus chère de ce Pokémon. Tu peux en choisir une autre ensuite.</p>` : ''}
+      ${d.kind === 'master' ? `
+        <label class="lbl" for="bdr-species">Pokémon</label>
+        <input id="bdr-species" list="bdr-species-list" placeholder="Dracaufeu, Pikachu, Évoli…" value="${esc(d.speciesText || (sp ? sp.fr : ''))}" autocomplete="off" ${d.isNew ? '' : 'disabled'}>
+        <datalist id="bdr-species-list">${dex ? dex.species.map((s) => `<option value="${esc(s.fr)}">`).join('') : ''}</datalist>
+        ${sp ? `<p class="hint small">${dexNo(sp.id)} ${esc(sp.fr)} · ${esc(sp.en)} · ${esc(sp.ja)}</p>` : d.speciesText ? '<p class="hint small">Pokémon introuvable : choisis un nom dans la liste.</p>' : ''}
+        <label class="lbl">Catalogue</label><div class="chips wrap">${chips('src', MASTER_SOURCES.map((k) => [k, SOURCES[k].label]), d.source)}</div>` : ''}
+      <label class="lbl" for="bdr-name">Nom</label>
+      <input id="bdr-name" value="${esc(d.name)}" maxlength="60">
+      <label class="lbl">Pages</label><div class="chips">${chips('grid', Object.keys(GRIDS).map((g) => [g, `${g} · ${GRIDS[g][0] * GRIDS[g][1]} pochettes`]), d.grid)}</div>
+      <label class="lbl">Couverture</label><div class="swatches">${BINDER_COLORS.map((c) => `<button type="button" data-color="${c}" style="--c:${c}" class="${d.color === c ? 'on' : ''}" aria-label="Couleur ${c}" aria-pressed="${d.color === c}"></button>`).join('')}</div>
+      <div class="sheet-actions">
+        ${d.isNew ? '' : '<button class="btn ghost" data-act="delete">Supprimer</button>'}
+        <button class="btn foil" data-act="save" ${d.kind === 'master' && !sp ? 'disabled' : ''}>${d.isNew ? 'Créer le classeur' : 'Enregistrer'}</button>
+      </div>
+    </div>`;
+  const sheet = $('#sheet');
+  const spIn = $('#bdr-species');
+  if (spIn) spIn.oninput = () => {
+    d.speciesText = spIn.value;
+    const k = norm(spIn.value.trim());
+    const hit = dex?.species.find((s) => norm(s.fr) === k || norm(s.en) === k || s.ja === spIn.value.trim() || String(s.id) === k);
+    if ((hit?.id ?? null) !== d.species) { d.species = hit?.id ?? null; renderBinderForm().then(() => { const i = $('#bdr-species'); i?.focus(); i?.setSelectionRange(i.value.length, i.value.length); }); }
+  };
+  $('#bdr-name').oninput = (e) => { d.name = e.target.value; d.nameEdited = true; };
+  sheet.onclick = async (e) => {
+    if (e.target === sheet) { draft = null; return sheet.close(); }
+    const t = e.target.closest('[data-kind],[data-gen],[data-lang],[data-src],[data-grid],[data-color]');
+    if (t) {
+      if (t.dataset.kind) { d.kind = t.dataset.kind; }
+      if (t.dataset.gen != null) d.gen = Number(t.dataset.gen);
+      if (t.dataset.lang) d.lang = t.dataset.lang;
+      if (t.dataset.src) d.source = t.dataset.src;
+      if (t.dataset.grid) d.grid = t.dataset.grid;
+      if (t.dataset.color) d.color = t.dataset.color;
+      return renderBinderForm();
+    }
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'delete') {
+      if (!confirm(`Supprimer le classeur « ${d.name} » ? Tes cartes restent dans ton classeur.`)) return;
+      binders = binders.map((x) => (x.id === d.id ? { id: x.id, deleted: true, updatedAt: Date.now() } : x));
+      await saveBinders(); draft = null; binderUI.open = null; sheet.close(); renderBinder(); toast('Classeur supprimé');
+    }
+    if (act === 'save') {
+      const name = (d.name || '').trim() || await autoName({ ...d, nameEdited: false });
+      const { isNew, nameEdited, speciesText, ...rest } = d;
+      const b = { ...rest, name, updatedAt: Date.now(), createdAt: d.createdAt ?? Date.now() };
+      binders = isNew ? [...binders, b] : binders.map((x) => (x.id === b.id ? b : x));
+      await saveBinders(); draft = null; sheet.close();
+      binderUI.open = b.id; binderUI.filter = 'all';
+      window.scrollTo({ top: 0 });
+      renderBinder();
+      toast(isNew ? 'Classeur créé' : 'Classeur enregistré');
+    }
+  };
+}
+
+// --- Pochette touchée ---
+async function onBinderSlot(i) {
+  const box = $('#binder');
+  const b = box._b, s = box._slots?.[i];
+  if (!b || !s) return;
+  const sheet = $('#sheet');
+  if (b.kind === 'master') {
+    if (s.card) return openSheet(s.card);
+    return addFromResult(rowFromIndex(b.source, s.row));
+  }
+  if (b.kind === 'free') {
+    if (s.card) {
+      $('#sheet-body').innerHTML = `<div class="sheet-inner"><div class="grabber"></div><h2>Pochette ${i + 1}</h2>
+        <div class="slot-card">${cardEl(s.card)}<div><strong>${esc(s.card.name)}</strong><p class="hint">${esc(s.card.set)} ${esc(s.card.number ?? '')}</p></div></div>
+        <div class="sheet-actions"><button class="btn ghost" data-act="remove">Vider la pochette</button><button class="btn" data-act="open">Voir la fiche</button></div></div>`;
+      sheet.onclick = async (e) => {
+        if (e.target === sheet) return sheet.close();
+        const act = e.target.closest('[data-act]')?.dataset.act;
+        if (act === 'open') { sheet.close(); openSheet(s.card); }
+        if (act === 'remove') { b.slots[i] = null; b.updatedAt = Date.now(); await saveBinders(); sheet.close(); renderBinder(); }
+      };
+      return sheet.showModal();
+    }
+    return openSlotPicker(b, i);
+  }
+  // Pokédex / Légendaires
+  const dex = await loadDex();
+  const name = dex.label(s.species, b.lang === 'all' ? 'FR' : b.lang);
+  const cands = s.cands ?? [];
+  $('#sheet-body').innerHTML = `<div class="sheet-inner"><div class="grabber"></div>
+    <h2>${dexNo(s.species.id)} ${esc(name)}</h2>
+    ${cands.length ? `<p class="hint">${cands.length > 1 ? `Tu as ${cands.length} cartes de ce Pokémon : choisis celle qui va dans la pochette.` : 'La carte rangée dans cette pochette.'}</p>
+      <ul class="rows">${cands.map((c) => `<li data-pick="${c.uid}" class="${s.card?.uid === c.uid ? 'picked' : ''}">
+        ${c.img ? `<img class="thumb" src="${esc(c.img)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
+        <div class="meta"><div class="name">${esc(c.name)}</div><div class="sub">${esc(c.set)} ${esc(c.number ?? '')} · ${esc(c.lang)}</div></div>
+        <div class="amt">${unitEur(c) ? eur(unitEur(c)) : '—'}${s.card?.uid === c.uid ? '<small>dans la pochette</small>' : ''}</div></li>`).join('')}</ul>`
+      : `<p class="hint">Aucune carte de ${esc(name)} dans ton classeur${b.lang !== 'all' ? ` en ${b.lang}` : ''}.</p>`}
+    <div class="sheet-actions">${s.card ? '<button class="btn ghost" data-act="open">Voir la fiche</button>' : ''}<button class="btn ${s.card ? '' : 'foil'}" data-act="find">Chercher ${esc(name)}</button></div></div>`;
+  sheet.onclick = async (e) => {
+    if (e.target === sheet) return sheet.close();
+    const p = e.target.closest('[data-pick]');
+    if (p) {
+      b.picks = { ...(b.picks ?? {}), [s.species.id]: p.dataset.pick }; b.updatedAt = Date.now();
+      await saveBinders(); sheet.close(); renderBinder(); return;
+    }
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'open') { sheet.close(); openSheet(s.card); }
+    if (act === 'find') {
+      sheet.close();
+      if (b.lang === 'JP' || b.lang === 'CN') { prefs.source = b.lang === 'JP' ? 'pokemon-jp' : 'pokemon-cn'; savePrefs(); renderSources(); }
+      showView('add', { focus: false });
+      const qs = b.lang === 'EN' || b.lang === 'JP' ? s.species.en : b.lang === 'CN' ? (s.species.zht || s.species.en) : s.species.fr;
+      $('#q').value = qs; search(qs);
+    }
+  };
+  sheet.showModal();
+}
+
+function openSlotPicker(b, i) {
+  const sheet = $('#sheet');
+  const placed = new Set((b.slots ?? []).filter(Boolean));
+  const draw = (q = '') => {
+    const t = norm(q).split(/\s+/).filter(Boolean);
+    const list = owned().filter((c) => !placed.has(c.uid) && t.every((w) => norm(`${c.name} ${c.set} ${c.number}`).includes(w)))
+      .sort((x, y) => unitEur(y) - unitEur(x)).slice(0, 60);
+    $('#slot-list').innerHTML = list.map((c) => `<li data-place="${c.uid}">
+      ${c.img ? `<img class="thumb" src="${esc(c.img)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
+      <div class="meta"><div class="name">${esc(c.name)}</div><div class="sub">${esc(c.set)} ${esc(c.number ?? '')} · ${esc(c.lang)}</div></div>
+      <div class="amt">${unitEur(c) ? eur(unitEur(c)) : '—'}</div></li>`).join('') || '<li class="empty">Aucune carte ne correspond.</li>';
+  };
+  $('#sheet-body').innerHTML = `<div class="sheet-inner"><div class="grabber"></div><h2>Pochette ${i + 1}</h2>
+    <input id="slot-q" type="search" placeholder="Chercher dans ton classeur">
+    <ul class="rows" id="slot-list"></ul></div>`;
+  draw();
+  $('#slot-q').oninput = (e) => draw(e.target.value);
+  sheet.onclick = async (e) => {
+    if (e.target === sheet) return sheet.close();
+    const p = e.target.closest('[data-place]');
+    if (!p) return;
+    b.slots = [...(b.slots ?? [])];
+    while (b.slots.length <= i) b.slots.push(null);
+    b.slots[i] = p.dataset.place; b.updatedAt = Date.now();
+    await saveBinders(); sheet.close(); renderBinder();
+  };
+  sheet.showModal();
 }
 
 // ---------- Wishlist ----------
@@ -2274,6 +2664,20 @@ const openByUid = (e) => {
 };
 $('#movers').onclick = openByUid;
 $('#binder').onclick = (e) => {
+  if (prefs.binderMode === 'binders') {
+    if (e.target.closest('[data-newbinder]')) return openBinderForm();
+    if (e.target.closest('[data-bback]')) { binderUI.open = null; binderUI.filter = 'all'; return renderBinders(); }
+    if (e.target.closest('[data-bedit]')) return openBinderForm($('#binder')._b);
+    const bb = e.target.closest('[data-binder]');
+    if (bb) { binderUI.open = bb.dataset.binder; binderUI.filter = 'all'; window.scrollTo({ top: 0 }); return renderBinders(); }
+    const bf = e.target.closest('[data-bf]');
+    if (bf) { binderUI.filter = bf.dataset.bf; return renderBinders(); }
+    const g = e.target.closest('[data-gen]');
+    if (g) return $(`#gen-${g.dataset.gen}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const sl = e.target.closest('[data-slot]');
+    if (sl) return onBinderSlot(Number(sl.dataset.slot));
+    return;
+  }
   if (e.target.closest('[data-back]')) { setUI.open = null; setUI.filter = 'all'; return renderSets(); }
   const setBtn = e.target.closest('[data-set]');
   if (setBtn) { setUI.open = setBtn.dataset.set; setUI.filter = 'all'; window.scrollTo({ top: 0 }); return renderSets(); }
@@ -2369,7 +2773,6 @@ $('#scan-file').onchange = (e) => {
   onScan(f);
 };
 // ---------- Page de classeur ----------
-const GRIDS = { '3×3': [3, 3], '4×3': [4, 3], '4×4': [4, 4] };
 $('#page-open').onclick = () => {
   const cur = prefs.pageGrid in GRIDS ? prefs.pageGrid : '3×3';
   $('#sheet-body').innerHTML = `
@@ -2687,6 +3090,8 @@ function renderAccount({ state, user, at, message } = {}) {
 sync = createSync({
   getCollection: () => collection,
   getHistory: () => history,
+  getBinders: () => binders,
+  applyBinders: async (list) => { binders = list; await save('binders', binders); if (prefs.binderMode === 'binders') renderBinder(); },
   applyRemote: async (col, hist, info) => {
     collection = col;
     await save('collection', collection);
