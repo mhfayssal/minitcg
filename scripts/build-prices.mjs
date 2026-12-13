@@ -136,7 +136,7 @@ async function walk(dir) {
 // Nom traduit dans le bloc « name: { en: "…", fr: "…" } » (les apostrophes sont gardées)
 function nameIn(src, lang) {
   const block = src.match(/^\tname:\s*\{([\s\S]*?)^\t\}/m)?.[1] ?? '';
-  const m = block.match(new RegExp(`\\b${lang}:\\s*(["'\`])((?:\\\\.|(?!\\1).)*)\\1`));
+  const m = block.match(new RegExp(`(?:^|[\\s{,])['"]?${lang}['"]?:\\s*(["'\`])((?:\\\\.|(?!\\1).)*)\\1`));
   return m ? m[2].replace(/\\(.)/g, '$1') : '';
 }
 
@@ -194,6 +194,7 @@ export function cardmarketPrices(g) {
 }
 
 let cmGuide = null;
+let tcgdexDir = null;
 let cmInfo = null;
 let cmSealed = [];
 // Produits scellés Pokémon de Cardmarket (displays, ETB, coffrets…), cotés en euros
@@ -288,6 +289,50 @@ async function buildProfitability(sealedType) {
   }
 }
 
+// ---------- Pokémon chinois (traditionnel : Taïwan, Hong Kong) ----------
+// Les cartes chinoises traditionnelles reprennent les extensions japonaises, numéros compris.
+// TCGdex (data-asia) donne leurs noms chinois et le lien vers la carte japonaise chez Cardmarket et TCGplayer :
+// la cote affichée est celle de la version japonaise, en estimation.
+export async function buildChineseCatalog(jpByProduct, usdToEur, dir = tcgdexDir) {
+  if (!dir) return [];
+  try {
+    const root = join(dir, 'data-asia');
+    const files = await walk(root);
+    const sets = new Map();
+    for (const f of files) {
+      const src = await readFile(f, 'utf8');
+      if (!/^\tcardCount:/m.test(src)) continue;
+      const id = src.match(/^\tid:\s*["']([^"']+)["']/m)?.[1];
+      if (!id) continue;
+      sets.set(f.slice(0, -3), { id, name: nameIn(src, 'zh-tw') || nameIn(src, 'ja') || id, official: Number(src.match(/official:\s*(\d+)/)?.[1] ?? 0) });
+    }
+    const rows = [];
+    for (const f of files) {
+      const dir = f.slice(0, f.lastIndexOf('/'));
+      const set = sets.get(dir);
+      if (!set) continue;
+      const src = await readFile(f, 'utf8');
+      const zh = nameIn(src, 'zh-tw');
+      if (!zh) continue;
+      const local = f.slice(dir.length + 1, -3);
+      const tp = Number(src.match(/tcgplayer:\s*(\d+)/)?.[1] ?? 0) || null;
+      const cmId = Number(src.match(/cardmarket:\s*(\d+)/)?.[1] ?? 0) || null;
+      const g = cmId ? cmGuide?.get(cmId) : null;
+      const jp = tp ? jpByProduct.get(tp) : null;
+      const usd = jp ? jp[5]?.Normal ?? jp[5]?.Holofoil ?? Object.values(jp[5] ?? {})[0] : null;
+      const eur = g?.trend || g?.avg || (usd ? usd * usdToEur : 0);
+      const number = set.official ? `${local.padStart(3, '0')}/${String(set.official).padStart(3, '0')}` : `${local}/${set.id}`;
+      const alias = [nameIn(src, 'ja'), jp ? baseName(jp[1]) : ''].filter(Boolean).join(' · ');
+      rows.push([`${set.id}-${local}`, zh, set.name, number, src.match(/^\trarity:\s*["']([^"']+)["']/m)?.[1] ?? '', eur ? { normal: Math.round(eur * 100) / 100 } : {}, alias, tp ? `tp:${tp}` : '', set.id]);
+    }
+    console.log(`✔ Pokémon CN (TCGdex) : ${new Set(rows.map((r) => r[8])).size} sets, ${rows.length} cartes, ${rows.filter((r) => r[5].normal).length} avec cote (version JP)`);
+    return rows;
+  } catch (e) {
+    console.warn(`⚠ Catalogue chinois indisponible : ${e.message}`);
+    return [];
+  }
+}
+
 // Rentabilité des displays TCGplayer (One Piece, Gundam, Dragon Ball Fusion World, Pokémon JP)
 function gameProfitability(key, groups, cards, sealed, usdToEur) {
   const model = BOX_MODELS[key];
@@ -331,8 +376,9 @@ async function loadCardmarket(meta) {
     if (!dir) {
       dir = await mkdtemp(join(tmpdir(), 'tcgdex-'));
       execFileSync('git', ['clone', '-q', '--depth', '1', '--filter=blob:none', '--sparse', TCGDEX_REPO, dir], { stdio: 'inherit' });
-      execFileSync('git', ['-C', dir, 'sparse-checkout', 'set', 'data'], { stdio: 'inherit' });
+      execFileSync('git', ['-C', dir, 'sparse-checkout', 'set', 'data', 'data-asia'], { stdio: 'inherit' });
     }
+    tcgdexDir = dir;
     const [ids, guide] = await Promise.all([tcgdexToCardmarket(join(dir, 'data')), getJson(CM_GUIDE)]);
     const byProduct = new Map((guide.priceGuides ?? []).map((g) => [g.idProduct, g]));
     cmGuide = byProduct;
@@ -406,6 +452,7 @@ async function main() {
   // Format commun : [id, nom, set ou catégorie, type, jeu, {normal: prix €}, '', image, '', [moy. 7 j, moy. 30 j]]
   const sealedRows = await buildCardmarketSealed();
   const otherEv = [];
+  const jpByProduct = new Map();
 
   for (const game of GAMES) {
     const cat = categories.find((c) => game.match.test(c.name) || game.match.test(c.displayName ?? ''));
@@ -432,6 +479,7 @@ async function main() {
       sealedRows.push([`tp-${x.id}`, x.name, x.set, sealedType(x.name), game.key, { normal: Math.round(usd * meta.usdToEur * 100) / 100 }, '', `tp:${x.id}`, '', null]);
     }
     console.log(`  + ${sealed.length} produits scellés`);
+    if (game.key === 'pokemon-jp') for (const r of cards) jpByProduct.set(r[0], r);
     if (BOX_MODELS[game.key]) otherEv.push(...gameProfitability(game.key, groups, cards, sealed, meta.usdToEur));
     // relevé des raretés et des variantes (pour le calcul de rentabilité)
     const rar = new Map(), tag = new Map();
@@ -449,6 +497,11 @@ async function main() {
     console.log(`✔ ${game.label} (cat ${cat.categoryId}) : ${groups.length} sets, ${cards.length} cartes`);
   }
   await writeFile(new URL('sealed.json', OUT), JSON.stringify({ currency: 'EUR', cards: sealedRows }));
+  const cn = await buildChineseCatalog(jpByProduct, meta.usdToEur);
+  if (cn.length) {
+    await writeFile(new URL('pokemon-cn.json', OUT), JSON.stringify({ currency: 'EUR', cards: cn }));
+    meta.games['pokemon-cn'] = { label: 'Pokémon CN', cards: cn.length, priced: cn.filter((r) => r[5].normal).length };
+  }
   const ev = await buildProfitability(sealedType);
   if (ev || otherEv.length) await writeFile(new URL('ev.json', OUT), JSON.stringify({ updated: meta.cardmarketUpdated ?? meta.updated, sets: [...(ev ?? []), ...otherEv] }));
   meta.games.sealed = { label: 'Scellé', cards: sealedRows.length };

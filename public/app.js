@@ -32,6 +32,7 @@ const SOURCES = {
   'dbs-fw': { label: 'DB Fusion World', game: 'Dragon Ball', lang: 'EN', kind: 'index' },
   'dbs-masters': { label: 'DB Masters', game: 'Dragon Ball', lang: 'EN', kind: 'index' },
   'one-piece': { label: 'One Piece', game: 'One Piece', lang: 'EN', kind: 'index' },
+  'pokemon-cn': { label: 'Pokémon CN', game: 'Pokémon', lang: 'CN', kind: 'index' },
   sealed: { label: 'Scellé', game: 'Pokémon', lang: 'FR', kind: 'index', sealed: true },
 };
 const GAMES = ['Pokémon', 'Gundam', 'Dragon Ball', 'One Piece', 'Autre'];
@@ -777,6 +778,7 @@ async function fillMarket(c) {
 const rawEur = (c) => (!c.price || typeof c.price.value !== 'number' ? 0 : c.price.currency === 'USD' ? c.price.value * meta.usdToEur : c.price.value);
 function costLabel(c) {
   if (isGraded(c)) return typeof c.manualPrice === 'number' ? `cote ${esc(gradeText(c))}` : 'cote carte brute';
+  if (c.source === 'pokemon-cn' && typeof c.manualPrice !== 'number') return 'cote (version JP)';
   return `cote${c.price?.currency === 'USD' && typeof c.manualPrice !== 'number' ? ' (convertie)' : ''}`;
 }
 function gradedNote(c) {
@@ -981,7 +983,7 @@ function openForm({ card, isNew, variants = [], title }) {
     <div class="grid2">
       <label class="field">Quantité
         <div class="stepper"><button type="button" data-step="-1" aria-label="Moins">−</button><input name="qty" inputmode="numeric" value="${card.qty || 1}"><button type="button" data-step="1" aria-label="Plus">+</button></div></label>
-      ${isSealed(card) || card.source === 'pokemon-jp' ? `<label class="field">Langue<select name="lang">${opts(LANGS, card.lang || 'FR')}</select></label>` : ''}
+      ${isSealed(card) || card.source === 'pokemon-jp' || card.source === 'pokemon-cn' ? `<label class="field">Langue<select name="lang">${opts(LANGS, card.lang || 'FR')}</select></label>` : ''}
       <label class="field" id="cond-field" ${isGraded(card) || isSealed(card) ? 'hidden' : ''}>État<select name="condition">${opts(CONDITIONS, CONDITIONS.includes(card.condition) ? card.condition : 'NM')}</select></label>
       ${variants.length > 1 ? `<label class="field">Version<select name="variant">${opts(variants, card.variant)}</select></label>` : ''}
       <label class="field">Payé l'unité (€)<input name="buyPrice" inputmode="decimal" value="${val(card.buyPrice)}" placeholder="facultatif"></label>
@@ -1041,7 +1043,7 @@ function openForm({ card, isNew, variants = [], title }) {
       const f = new FormData($('#dlg-form'));
       for (const k of ['name', 'game', 'lang', 'set', 'number', 'img', 'condition', 'variant']) if (f.has(k)) card[k] = f.get(k);
       if (isSealed(card)) card.condition = 'Scellé';
-      if (card.source === 'pokemon-jp' && ['JP', 'CN', 'KR'].includes(card.lang) && prefs.asianLang !== card.lang) { prefs.asianLang = card.lang; savePrefs(); }
+      if ((card.source === 'pokemon-jp' || card.source === 'pokemon-cn') && ['JP', 'CN', 'KR'].includes(card.lang) && prefs.asianLang !== card.lang) { prefs.asianLang = card.lang; savePrefs(); }
       if (manual && !card.name) card.name = 'Carte sans nom';
       card.qty = Math.max(1, parseInt(f.get('qty'), 10) || 1);
       card.buyPrice = num(f.get('buyPrice'));
@@ -1260,6 +1262,11 @@ async function candidatesFor(res) {
       rows.push(...await findInIndex(k, sameNumber(n, total)).catch(() => findPokemonDex(k, n, total).catch(() => [])));
     }
     rows.push(...await findInIndex('pokemon-jp', sameNumber(n, total)).catch(() => []));
+    rows.push(...await findInIndex('pokemon-cn', sameNumber(n, total)).catch(() => []));
+  }
+  // promos asiatiques : « 217/M-P », « 001/SV-P »
+  for (const p of res.promos ?? []) {
+    rows.push(...await findInIndex('pokemon-cn', (numStr) => numStr.toUpperCase() === p.raw.toUpperCase()).catch(() => []));
   }
   for (const code of res.codes) {
     for (const key of ['gundam', 'dbs-fw', 'dbs-masters', 'one-piece']) rows.push(...await findInIndex(key, (numStr) => numStr === code || numStr.startsWith(code)).catch(() => []));
@@ -1283,7 +1290,9 @@ async function rankCandidates(rows, res) {
   const lang = detectLang(res.text);
   rows.forEach((r) => {
     r.setHit = !!r.abbr && codes.has(r.abbr.toUpperCase());
-    r.langHit = !!lang && r.key === lang;
+    // l'OCR ne distingue pas le japonais du chinois : on suit la langue asiatique choisie la dernière fois
+    const asian = lang === 'pokemon-jp' && prefs.asianLang === 'CN' ? 'pokemon-cn' : lang;
+    r.langHit = !!asian && r.key === asian;
   });
   if (rows.length > 1 && res.live && res.photo) {
     $('#search-status').textContent = 'Comparaison avec les images des cartes…';
