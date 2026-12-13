@@ -354,3 +354,9 @@ main { position: relative; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Marché Cardmarket dans la fiche */
+.market h3 { margin: 4px 0 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+.market .stat-row { margin-top: 8px; }
+.market .stat-row span { font-size: 16px; }
+.pocket.missing .tag { right: auto; left: 7px; }

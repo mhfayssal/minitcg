@@ -1,6 +1,9 @@
 // Génère public/data/*.json à partir de tcgcsv.com (miroir quotidien des prix TCGplayer)
 // + le taux USD→EUR de la BCE. Lancé chaque nuit par GitHub Actions. Node 20+, aucune dépendance.
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile, mkdtemp } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 
 const OUT = new URL('../public/data/', import.meta.url);
 const BASE = 'https://tcgcsv.com/tcgplayer';
@@ -79,7 +82,85 @@ export function buildTcgdex(cards, sets) {
   });
 }
 
+// ---------- Cotes Cardmarket (EUR) pour Pokémon FR / EN ----------
+// Cardmarket publie chaque jour un fichier public avec les prix de tous les produits Pokémon.
+// La base open source de TCGdex donne, pour chaque carte, son identifiant Cardmarket : on croise les deux.
+const CM_GUIDE = 'https://downloads.s3.cardmarket.com/productCatalog/priceGuide/price_guide_6.json';
+const TCGDEX_REPO = 'https://github.com/tcgdex/cards-database.git';
+
+// Extrait l'identifiant Cardmarket d'un fichier de carte TCGdex (TypeScript, lu comme du texte).
+// Priorité au thirdParty de la carte, sinon à la première variante (la version normale).
+export function cardmarketIdOf(src) {
+  const top = src.match(/^\tthirdParty:\s*\{([\s\S]*?)^\t\}/m);
+  const m = (top?.[1] ?? src).match(/cardmarket:\s*(\d+)/);
+  return m ? Number(m[1]) : null;
+}
+
+async function walk(dir) {
+  const out = [];
+  for (const e of await readdir(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) out.push(...(await walk(p)));
+    else if (e.name.endsWith('.ts')) out.push(p);
+  }
+  return out;
+}
+
+// carte TCGdex (ex. « sv03.5-001 ») → identifiant produit Cardmarket
+export async function tcgdexToCardmarket(dataDir) {
+  const map = new Map();
+  const setIds = new Map(); // chemin du dossier du set → id TCGdex
+  for (const file of await walk(dataDir)) {
+    const src = await readFile(file, 'utf8');
+    const folder = file.slice(0, -3);
+    const id = src.match(/^\tid:\s*["']([^"']+)["']/m)?.[1];
+    if (id && /^\tcardCount:/m.test(src)) setIds.set(folder, id);
+  }
+  for (const file of await walk(dataDir)) {
+    const dir = file.slice(0, file.lastIndexOf('/'));
+    const setId = setIds.get(dir);
+    if (!setId) continue;
+    const local = file.slice(dir.length + 1, -3);
+    const cm = cardmarketIdOf(await readFile(file, 'utf8'));
+    if (cm) map.set(`${setId}-${local}`, cm);
+  }
+  return map;
+}
+
+const r2 = (v) => (typeof v === 'number' && v > 0 ? Math.round(v * 100) / 100 : null);
+// Prix d'une carte : { normal, holo } (cote « tendance » Cardmarket) + moyennes 7 et 30 jours.
+export function cardmarketPrices(g) {
+  if (!g) return null;
+  const prices = {};
+  const normal = r2(g.trend) ?? r2(g.avg) ?? r2(g.low);
+  const holo = r2(g['trend-holo']) ?? r2(g['avg-holo']) ?? r2(g['low-holo']);
+  if (normal) prices.normal = normal;
+  if (holo) prices.holo = holo;
+  if (!normal && !holo) return null;
+  return { prices, trend: [r2(g.avg7), r2(g.avg30), r2(g['avg7-holo']), r2(g['avg30-holo'])] };
+}
+
+async function loadCardmarket(meta) {
+  try {
+    let dir = process.env.TCGDEX_DB;
+    if (!dir) {
+      dir = await mkdtemp(join(tmpdir(), 'tcgdex-'));
+      execFileSync('git', ['clone', '-q', '--depth', '1', '--filter=blob:none', '--sparse', TCGDEX_REPO, dir], { stdio: 'inherit' });
+      execFileSync('git', ['-C', dir, 'sparse-checkout', 'set', 'data'], { stdio: 'inherit' });
+    }
+    const [ids, guide] = await Promise.all([tcgdexToCardmarket(join(dir, 'data')), getJson(CM_GUIDE)]);
+    const byProduct = new Map((guide.priceGuides ?? []).map((g) => [g.idProduct, g]));
+    meta.cardmarketUpdated = guide.createdAt ?? new Date().toISOString();
+    console.log(`✔ Cardmarket : ${byProduct.size} prix, ${ids.size} cartes TCGdex reliées`);
+    return (cardId) => cardmarketPrices(byProduct.get(ids.get(cardId)));
+  } catch (e) {
+    console.warn(`⚠ Cotes Cardmarket indisponibles : ${e.message}`);
+    return () => null;
+  }
+}
+
 async function buildPokemonCatalogs(meta) {
+  const priceOf = await loadCardmarket(meta);
   const names = {};
   for (const lang of ['fr', 'en']) {
     try {
@@ -91,11 +172,19 @@ async function buildPokemonCatalogs(meta) {
         }));
       }
       const rows = buildTcgdex(cards, sets);
+      let priced = 0;
+      for (const r of rows) {
+        const p = priceOf(r[0]);
+        if (!p) continue;
+        r[5] = p.prices;
+        r[9] = p.trend;
+        priced++;
+      }
       names[lang] = new Map(cards.map((c) => [c.id, c.name]));
       // chaque carte est aussi trouvable par son nom dans l'autre langue (Dracaufeu ↔ Charizard)
       await writeFile(new URL(`pokemon-${lang}.json`, OUT), JSON.stringify({ currency: 'EUR', cards: rows }));
-      meta.games[`pokemon-${lang}`] = { label: `Pokémon ${lang.toUpperCase()}`, cards: rows.length };
-      console.log(`✔ Pokémon ${lang.toUpperCase()} (TCGdex) : ${sets.length} sets, ${rows.length} cartes`);
+      meta.games[`pokemon-${lang}`] = { label: `Pokémon ${lang.toUpperCase()}`, cards: rows.length, priced };
+      console.log(`✔ Pokémon ${lang.toUpperCase()} (TCGdex) : ${sets.length} sets, ${rows.length} cartes, ${priced} avec cote Cardmarket`);
     } catch (e) {
       console.warn(`⚠ TCGdex ${lang} indisponible : ${e.message}`);
     }

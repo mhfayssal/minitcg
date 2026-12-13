@@ -99,6 +99,13 @@ function tcgdexPrice(card, variant) {
 }
 
 const idxLoaded = {};
+// Les catalogues TCGplayer sont en dollars, ceux de Cardmarket (Pokémon FR/EN) en euros.
+const idxCurrency = (key) => idxLoaded[key]?.currency ?? (SOURCES[key]?.kind === 'tcgdex' ? 'EUR' : 'USD');
+function rowEur(key, prices, variant) {
+  const v = prices && (prices[variant] ?? Object.values(prices)[0]);
+  if (typeof v !== 'number') return 0;
+  return idxCurrency(key) === 'USD' ? v * meta.usdToEur : v;
+}
 async function loadIndex(key) {
   if (!indexCache[key]) {
     indexCache[key] = fetch(`data/${key}.json`).then((r) => {
@@ -154,7 +161,22 @@ async function refreshPrices({ silent = false } = {}) {
       }
     } catch (e) { ko += items.length; status.textContent = e.message; }
   }
-  const dex = collection.filter((c) => SOURCES[c.source]?.kind === 'tcgdex');
+  let dex = collection.filter((c) => SOURCES[c.source]?.kind === 'tcgdex');
+  for (const key of ['pokemon-fr', 'pokemon-en']) {
+    const items = dex.filter((c) => c.source === key);
+    if (!items.length) continue;
+    try {
+      const byId = new Map((await loadIndex(key)).cards.map((r) => [r[0], r[5]]));
+      for (const c of items) {
+        const pm = byId.get(c.refId);
+        const v = pm && (pm[c.variant] ?? pm.normal ?? pm.holo);
+        if (typeof v === 'number') { c.price = { value: v, currency: 'EUR', at: Date.now() }; c._cm = true; ok++; }
+      }
+    } catch {}
+  }
+  // cartes absentes du fichier Cardmarket (sorties très récentes…) : on demande à TCGdex
+  dex = dex.filter((c) => !c._cm);
+  collection.forEach((c) => delete c._cm);
   for (let i = 0; i < dex.length; i += 4) {
     await Promise.all(dex.slice(i, i + 4).map(async (c) => {
       try {
@@ -454,7 +476,7 @@ function catalogOf(idx) {
   return c;
 }
 const firstNum = (n) => parseInt(String(n ?? '').match(/\d+/)?.[0] ?? '0', 10);
-const rowPrice = (key, r) => { const v = Object.values(r[5] ?? {})[0]; return typeof v === 'number' ? v * meta.usdToEur : 0; };
+const rowPrice = (key, r) => rowEur(key, r[5]);
 
 async function buildSets() {
   const mine = owned();
@@ -542,7 +564,7 @@ function renderSetDetail(set) {
       const row = rowFromIndex(set.source, r);
       return `<button class="pocket missing" data-row="${i}" aria-label="${esc(r[1])}, manquante">
         ${cardEl({ name: r[1], img: row.img })}<span class="num">${esc(String(r[3]).split('/')[0])}</span>
-        ${wished.has(r[0]) ? '<span class="wishmark">wishlist</span>' : '<span class="plus">+</span>'}</button>`;
+        ${wished.has(r[0]) ? '<span class="wishmark">wishlist</span>' : '<span class="plus">+</span>'}${rowPrice(set.source, r) ? `<span class="tag">${eur(rowPrice(set.source, r))}</span>` : ''}</button>`;
     }).join('')
     : set.cards.map(pocketOwned).join('');
   binder.innerHTML = `
@@ -587,7 +609,7 @@ function renderAll() {
   renderBinder();
   renderWish();
   $('#data-info').textContent = meta.updated
-    ? `Cotes TCGplayer du ${new Date(meta.updated).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' })}. 1 $ = ${String(meta.usdToEur).replace('.', ',')} €.`
+    ? `Pokémon FR et EN : cotes Cardmarket en euros${meta.cardmarketUpdated ? ` du ${new Date(meta.cardmarketUpdated).toLocaleDateString('fr-FR', { dateStyle: 'long' })}` : ''}. Pokémon JP, Gundam et Dragon Ball : cotes TCGplayer du ${new Date(meta.updated).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' })}, converties à 1 $ = ${String(meta.usdToEur).replace('.', ',')} €.`
     : 'Les cotes TCGplayer arriveront après le premier passage du workflow GitHub.';
 }
 
@@ -628,6 +650,30 @@ function bindTilt(el) {
   el.addEventListener('pointercancel', reset);
 }
 
+// Moyennes Cardmarket sur 7 et 30 jours, comparées à la cote du jour
+function marketHtml(c, row) {
+  const t = row?.[9];
+  if (!t) return '';
+  const holo = c.variant === 'holo' && (t[2] || t[3]);
+  const [a7, a30] = holo ? [t[2], t[3]] : [t[0], t[1]];
+  const now = rowEur(c.source, row[5], c.variant);
+  if (!a7 && !a30) return '';
+  const delta = now && a30 ? ((now - a30) / a30) * 100 : null;
+  const cell = (v, label) => `<div><span>${v ? eur(v) : '—'}</span><small>${label}</small></div>`;
+  return `<h3>Marché Cardmarket</h3>
+    <div class="stat-row">${cell(a7, 'moyenne 7 jours')}${cell(a30, 'moyenne 30 jours')}
+      <div><span class="${delta == null ? '' : delta >= 0 ? 'up' : 'down'}">${delta == null ? '—' : pct(delta)}</span><small>cote vs 30 jours</small></div></div>`;
+}
+async function fillMarket(c) {
+  if (!['pokemon-fr', 'pokemon-en'].includes(c.source)) return;
+  try {
+    const row = catalogOf(await loadIndex(c.source))?.byRef.get(c.refId);
+    const el = $('#sheet-market');
+    const html = marketHtml(c, row);
+    if (el && html) { el.innerHTML = html; el.hidden = false; }
+  } catch {}
+}
+
 function openSheet(c) {
   const wish = c.list === 'wish';
   const value = unitEur(c);
@@ -651,6 +697,7 @@ function openSheet(c) {
           : `<div><span class="${gain == null ? '' : gain >= 0 ? 'up' : 'down'}">${gain == null ? '—' : eur(gain, true)}</span><small>plus-value</small></div>`}
       </div>
       ${pts.length >= 2 ? '<svg class="mini-chart" viewBox="0 0 340 70" preserveAspectRatio="none"></svg>' : ''}
+      <div class="market" id="sheet-market" hidden></div>
       <div class="sheet-actions">
         ${wish ? '<button class="btn foil" data-act="got">Je l\'ai eue</button>' : ''}
         <button class="btn ghost" data-act="edit">Modifier</button>
@@ -660,6 +707,7 @@ function openSheet(c) {
     </div>`;
   const svg = $('#sheet-body .mini-chart');
   if (svg) drawChart(svg, pts, { w: 340, h: 70, id: 'gmini' });
+  fillMarket(c);
   bindTilt($('#sheet-body .big-card'));
   const sheet = $('#sheet');
   sheet.onclick = async (e) => {
@@ -780,7 +828,7 @@ function renderSources() {
 
 function rowFromIndex(key, r) {
   const img = r[7] ? `${r[7]}/low.webp` : SOURCES[key].kind === 'tcgdex' ? '' : tcgImg(r[0]);
-  return { key, refId: r[0], name: r[1], set: r[2], number: r[3], rarity: r[4], prices: r[5], img, abbr: r[8] ?? '' };
+  return { key, refId: r[0], name: r[1], set: r[2], number: r[3], rarity: r[4], prices: r[5], img, abbr: r[8] ?? '', trend: r[9] ?? null };
 }
 
 function matcher(q) {
@@ -847,13 +895,13 @@ function renderResults(rows, withSource = false) {
   const results = $('#results');
   results._rows = rows;
   results.innerHTML = rows.map((r, i) => {
-    const p = r.prices && Object.values(r.prices)[0];
+    const p = rowEur(r.key, r.prices);
     const have = collection.some((c) => c.source === r.key && c.refId === r.refId && c.list !== 'wish');
     return `<li data-i="${i}" class="${r.best ? 'best' : ''}">
       ${r.img ? `<img class="thumb" loading="lazy" src="${esc(r.img)}" alt="">` : '<div class="thumb"></div>'}
       <div class="meta">${r.best ? '<span class="best-tag">La plus ressemblante</span>' : ''}<div class="name">${esc(r.name)}</div>
       <div class="sub">${withSource ? `${esc(SOURCES[r.key].label)} · ` : ''}${esc(r.set)} · ${esc(r.number)}${r.rarity ? ` · ${esc(r.rarity)}` : ''}</div></div>
-      <div class="amt">${p ? eur(p * meta.usdToEur) : ''}${have ? '<small class="hint">déjà au classeur</small>' : ''}</div>
+      <div class="amt">${p ? eur(p) : ''}${have ? '<small class="hint">déjà au classeur</small>' : ''}</div>
     </li>`;
   }).join('');
 }
@@ -865,6 +913,7 @@ async function addFromResult(r) {
     game: src.game, lang: src.lang, qty: 1, condition: 'NM', variant: 'normal', addedAt: Date.now(),
   };
   let variants = [];
+  if (src.kind === 'tcgdex' && rowEur(r.key, r.prices)) card.price = { value: rowEur(r.key, r.prices, 'normal'), currency: 'EUR', at: Date.now() };
   if (src.kind === 'tcgdex') {
     $('#search-status').textContent = 'Chargement de la carte…';
     try {
@@ -873,7 +922,7 @@ async function addFromResult(r) {
       card.img = full.image ? `${full.image}/high.webp` : card.img;
       card.rarity = full.rarity;
       variants = ['normal', ...(full.variants?.holo || full.variants?.reverse ? ['holo'] : [])];
-      card.price = tcgdexPrice(full, 'normal');
+      card.price = tcgdexPrice(full, 'normal') ?? card.price;
       card._full = full;
     } catch {}
     $('#search-status').textContent = '';
