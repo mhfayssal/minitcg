@@ -1965,13 +1965,59 @@ function closeScanner() {
 }
 
 // ---------- Export / import ----------
-function exportJson() {
-  const blob = new Blob([JSON.stringify({ version: 2, exportedAt: new Date().toISOString(), collection, history }, null, 2)], { type: 'application/json' });
+async function deliverFile(blob, name) {
+  const file = new File([blob], name, { type: blob.type });
+  // sur téléphone : feuille de partage (Drive, WhatsApp, mail…) ; sinon téléchargement
+  if (navigator.canShare?.({ files: [file] }) && matchMedia('(pointer: coarse)').matches) {
+    try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `classeur-${today()}.json`;
+  a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function exportJson() {
+  const blob = new Blob([JSON.stringify({ version: 3, exportedAt: new Date().toISOString(), collection, history, binders }, null, 2)], { type: 'application/json' });
+  return deliverFile(blob, `classeur-${today()}.json`);
+}
+// Tableau lisible par Excel en français et Google Sheets : séparateur « ; », virgule décimale, UTF-8 avec BOM
+const LIST_LABEL = { wish: 'Wishlist', sold: 'Vendue' };
+function exportCsv() {
+  const num = (n) => (typeof n === 'number' && Number.isFinite(n) ? n.toFixed(2).replace('.', ',') : '');
+  const day = (t) => (t ? new Date(t).toISOString().slice(0, 10) : '');
+  const cell = (v) => { const t = String(v ?? ''); return /[";\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const head = ['Nom', 'Jeu', 'Extension', 'Numéro', 'Langue', 'Rareté', 'État', 'Gradation', 'Quantité', 'Liste',
+    'Cote unitaire (€)', 'Valeur (€)', 'Prix d’achat unitaire (€)', 'Plus-value (€)', 'Ajoutée le',
+    'Vendue le', 'Prix de vente unitaire (€)', 'Frais (€)', 'Encaissé (€)', 'Bénéfice (€)', 'Vendue sur', 'Catalogue'];
+  const order = { undefined: 0, wish: 1, sold: 2 };
+  const rows = [...collection].sort((a, b) => (order[a.list] ?? 0) - (order[b.list] ?? 0) || lineEur(b) - lineEur(a)).map((c) => {
+    const sold = c.list === 'sold';
+    return [c.name, c.game || 'Autre', c.set, c.number, c.lang, c.rarity, isGraded(c) ? 'Gradée' : c.condition, isGraded(c) ? gradeText(c) : '',
+      c.qty || 1, LIST_LABEL[c.list] ?? 'Classeur',
+      num(unitEur(c) || null), num(sold ? null : lineEur(c) || null), num(c.buyPrice), num(sold ? null : gainOf(c)), day(c.addedAt),
+      sold ? day(c.sale?.date) : '', sold ? num(c.sale?.price) : '', sold ? num(c.sale?.fees) : '', sold ? num(saleNet(c)) : '', sold ? num(saleProfit(c)) : '', sold ? c.sale?.where ?? '' : '',
+      SOURCES[c.source]?.label ?? (c.source === 'manual' ? 'Saisie à la main' : c.source ?? '')].map(cell).join(';');
+  });
+  const blob = new Blob(['﻿' + [head.map(cell).join(';'), ...rows].join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  return deliverFile(blob, `classeur-${today()}.csv`);
+}
+function openExportSheet() {
+  const n = collection.length;
+  $('#sheet-body').innerHTML = `<div class="sheet-inner"><div class="grabber"></div>
+    <h2>Exporter</h2>
+    <p class="hint">${n} ligne${n > 1 ? 's' : ''} : classeur, wishlist et ventes.</p>
+    <button class="page-cta" data-act="csv"><span class="exp-ico" aria-hidden="true">▦</span><span><strong>Tableau pour Excel ou Sheets</strong><small>Fichier .csv : une ligne par carte, avec cote, prix d’achat, plus-value et ventes</small></span></button>
+    <button class="page-cta" data-act="json"><span class="exp-ico" aria-hidden="true">⤓</span><span><strong>Sauvegarde complète</strong><small>Fichier .json à réimporter dans Classeur : cartes, historique de valeur et classeurs</small></span></button>
+  </div>`;
+  const sheet = $('#sheet');
+  sheet.onclick = async (e) => {
+    if (e.target === sheet) return sheet.close();
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'csv') { sheet.close(); await exportCsv(); }
+    if (act === 'json') { sheet.close(); await exportJson(); }
+  };
+  sheet.showModal();
 }
 async function importJson(file) {
   try {
@@ -1980,6 +2026,7 @@ async function importJson(file) {
     if (!confirm(`Remplacer le classeur actuel par ${data.collection.length} cartes ?`)) return;
     collection = data.collection;
     history = data.history ?? [];
+    if (Array.isArray(data.binders)) { binders = data.binders; await saveBinders(); }
     await persist();
     await save('history', history);
     renderAll();
@@ -2921,7 +2968,7 @@ $('#scan-input').onchange = (e) => {
   if (f) onScan(f);
 };
 $('#refresh').onclick = () => refreshPrices();
-$('#export').onclick = exportJson;
+$('#export').onclick = openExportSheet;
 $('#import').onchange = (e) => e.target.files[0] && importJson(e.target.files[0]);
 $('#import-btn').addEventListener('click', (e) => {
   if (sync.user || $('#import-btn').dataset.asked) return;
