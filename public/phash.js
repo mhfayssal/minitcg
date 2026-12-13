@@ -11,14 +11,23 @@ const COS = (() => {
   return t;
 })();
 
+export const BITS = 128;
+// fréquences (u, v) triées par u + v, sans la composante continue en tête de liste (elle sert de référence)
+const ZIGZAG = (() => {
+  const all = [];
+  for (let u = 0; u < 16; u++) for (let v = 0; v < 16; v++) all.push([u, v]);
+  all.sort((a, b) => (a[0] + a[1]) - (b[0] + b[1]) || a[0] - b[0]);
+  return all.slice(0, BITS);
+})();
+
 export function hashGray128(gray) {
   // 128 × 128 → 32 × 32 par moyenne de blocs
   const g = new Float64Array(N * N);
   for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) g[(y >> 2) * N + (x >> 2)] += gray[y * 128 + x] / 16;
-  // DCT 2D des 8 × 8 premières fréquences
+  // DCT 2D des basses fréquences, dans l'ordre « zigzag » (u + v croissant) : on en garde 128
   const coef = [];
-  for (let u = 0; u < 8; u++) {
-    for (let v = 0; v < 8; v++) {
+  for (const [u, v] of ZIGZAG) {
+    {
       let s = 0;
       for (let y = 0; y < N; y++) {
         const cy = COS[u * N + y];
@@ -30,7 +39,7 @@ export function hashGray128(gray) {
   const sorted = coef.slice(1).sort((a, b) => a - b);
   const med = sorted[Math.floor(sorted.length / 2)];
   let hex = '';
-  for (let i = 0; i < 64; i += 4) {
+  for (let i = 0; i < BITS; i += 4) {
     let n = 0;
     for (let k = 0; k < 4; k++) n = (n << 1) | (coef[i + k] > med ? 1 : 0);
     hex += n.toString(16);
@@ -38,11 +47,11 @@ export function hashGray128(gray) {
   return hex;
 }
 
-// Distance entre deux empreintes : nombre de bits différents (0 = identiques, 32 = sans rapport)
+// Distance entre deux empreintes : nombre de bits différents (0 = identiques, BITS / 2 = sans rapport)
 const POP = Array.from({ length: 16 }, (_, i) => (i & 1) + ((i >> 1) & 1) + ((i >> 2) & 1) + ((i >> 3) & 1));
 export function hamming(a, b) {
   let d = 0;
-  for (let i = 0; i < 16; i++) d += POP[parseInt(a[i], 16) ^ parseInt(b[i], 16)];
+  for (let i = 0; i < a.length; i++) d += POP[parseInt(a[i], 16) ^ parseInt(b[i], 16)];
   return d;
 }
 
@@ -83,27 +92,33 @@ export function hashVariants(gray, W, H, rect) {
 
 // Index de recherche : empreintes en deux entiers 32 bits, distance par comptage de bits
 const pop32 = (v) => { v -= (v >>> 1) & 0x55555555; v = (v & 0x33333333) + ((v >>> 2) & 0x33333333); return (((v + (v >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24; };
-const split = (hex) => [parseInt(hex.slice(0, 8), 16) >>> 0, parseInt(hex.slice(8), 16) >>> 0];
+const WORDS = BITS / 32;
+const split = (hex) => Array.from({ length: WORDS }, (_, k) => parseInt(hex.slice(k * 8, k * 8 + 8), 16) >>> 0);
 export function buildIndex(sources) {
-  const keys = [], ids = [], his = [], los = [];
+  const keys = [], ids = [], words = [];
   for (const [key, list] of Object.entries(sources)) {
-    for (const [id, hex] of list) { const [hi, lo] = split(hex); keys.push(key); ids.push(id); his.push(hi); los.push(lo); }
+    for (const [id, hex] of list) { if (hex.length !== BITS / 4) continue; keys.push(key); ids.push(id); words.push(...split(hex)); }
   }
-  return { keys, ids, hi: Uint32Array.from(his), lo: Uint32Array.from(los) };
+  return { keys, ids, w: Uint32Array.from(words) };
 }
 // meilleures cartes pour un lot d'empreintes (la plus proche des variantes compte)
-export function searchIndex(index, hashes, top = 8) {
+export function searchIndex(index, hashes, top = 8, maxD = Math.round(BITS * 0.3)) {
   const q = hashes.map(split);
-  const n = index.hi.length;
-  const best = new Uint8Array(n).fill(64);
-  for (const [hi, lo] of q) {
-    for (let i = 0; i < n; i++) {
-      const d = pop32(index.hi[i] ^ hi) + pop32(index.lo[i] ^ lo);
+  const n = index.ids.length, W = index.w;
+  const best = new Uint8Array(n).fill(255);
+  for (const qw of q) {
+    for (let i = 0, o = 0; i < n; i++, o += WORDS) {
+      let d = 0;
+      for (let k = 0; k < WORDS; k++) d += pop32(W[o + k] ^ qw[k]);
       if (d < best[i]) best[i] = d;
     }
   }
   const order = [];
-  for (let i = 0; i < n; i++) if (best[i] <= 20) order.push(i);
+  for (let i = 0; i < n; i++) if (best[i] <= maxD) order.push(i);
   order.sort((a, b) => best[a] - best[b]);
   return order.slice(0, top).map((i) => ({ key: index.keys[i], id: index.ids[i], d: best[i] }));
 }
+
+// Réponse « sûre » : très proche, et nettement devant la suivante (seuils proportionnels à la taille de l'empreinte)
+export const SURE_D = Math.round(BITS * 0.19), SURE_GAP = Math.round(BITS * 0.05), MAYBE_D = Math.round(BITS * 0.26);
+export const isSure = (found) => found.length > 0 && found[0].d <= SURE_D && (!found[1] || found[1].d >= found[0].d + SURE_GAP);

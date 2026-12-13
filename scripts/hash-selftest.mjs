@@ -3,7 +3,7 @@
 // floue, sous- ou surexposée, compressée, repérée approximativement) et vérifie qu'on retrouve la bonne carte.
 import { readFile } from 'node:fs/promises';
 import sharp from 'sharp';
-import { buildIndex, searchIndex, hashVariants } from '../public/phash.js';
+import { buildIndex, searchIndex, hashVariants, isSure } from '../public/phash.js';
 
 const data = JSON.parse(await readFile(new URL('../public/data/hashes.json', import.meta.url), 'utf8'));
 const index = buildIndex(data.sources);
@@ -15,7 +15,7 @@ const urlOf = (key, id) => (key === 'pokemon' ? `${enImg.get(id)}/high.webp` : t
 let seed = 7;
 const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
 const pick = [];
-for (const [key, list] of Object.entries(data.sources)) for (let i = 0; i < 40 && list.length; i++) pick.push([key, list[Math.floor(rnd() * list.length)][0]]);
+for (const [key, list] of Object.entries(data.sources)) for (let i = 0; i < 60 && list.length; i++) pick.push([key, list[Math.floor(rnd() * list.length)][0]]);
 
 let ok = 0, confident = 0, wrongConfident = 0, top5 = 0, n = 0;
 const dists = [];
@@ -48,7 +48,7 @@ for (const [key, id] of pick) {
     const hit = found[0] && found[0].key === key && found[0].id === id;
     if (hit) ok++;
     if (found.some((f) => f.key === key && f.id === id)) top5++;
-    const conf = found[0] && found[0].d <= 12 && (!found[1] || found[1].d >= found[0].d + 3);
+    const conf = isSure(found);
     if (conf) { confident++; if (!hit) wrongConfident++; }
     dists.push(found[0]?.d ?? 99);
   } catch {}

@@ -650,6 +650,17 @@ export class LiveScanner {
           ? 'Toujours flou ? Recule un peu, touche l’image pour la mise au point, ou change d’objectif ⟲'
           : 'Le numéro en bas doit être net : recule un peu si c’est flou');
       }
+      // sans numéro : l'illustration, comparée aux empreintes du catalogue (validée si reconnue deux fois)
+      if (!key && tries >= 5 && tries % 3 === 0 && this.onImage && state === 'ok') {
+        const c = document.createElement('canvas');
+        c.width = Math.round(rect.w); c.height = Math.round(rect.h);
+        c.getContext('2d').drawImage(this.video, rect.x, rect.y, rect.w, rect.h, 0, 0, c.width, c.height);
+        try {
+          const rows = await this.onImage(c);
+          if (!this.running) return;
+          if (rows?.length) return this.finish(found, data.text, rect, { imageRows: rows });
+        } catch {}
+      }
       // toutes les 6 lectures sans numéro : photo pleine résolution (si le téléphone le permet), lecture plus fine
       if (!key && tries % 6 === 0 && 'ImageCapture' in globalThis) {
         try {
@@ -706,14 +717,14 @@ export class LiveScanner {
     }
   }
 
-  async finish(found, text, rect) {
+  async finish(found, text, rect, extra = {}) {
     navigator.vibrate?.(25);
     const c = document.createElement('canvas');
     c.width = Math.round(rect.w); c.height = Math.round(rect.h);
     c.getContext('2d').drawImage(this.video, rect.x, rect.y, rect.w, rect.h, 0, 0, c.width, c.height);
     const thumb = await thumbnail(c);
     this.stop();
-    this.onResult?.({ ...found, text, thumb, photo: c, rect: null, live: true, slab: this.slab ?? null });
+    this.onResult?.({ ...found, text, thumb, photo: c, rect: null, live: true, slab: this.slab ?? null, ...extra });
   }
 
   stop() {

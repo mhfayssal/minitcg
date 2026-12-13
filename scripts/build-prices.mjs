@@ -310,7 +310,7 @@ async function buildImageHashes(catalogs) {
   for (const key of ['one-piece', 'gundam', 'dbs-fw']) for (const r of catalogs[key] ?? []) if (Object.keys(r[5] ?? {}).length) entries.push({ key, id: r[0], url: tp(r[0]) });
   const sources = await buildHashes(entries, {
     cachePath: new URL('.hash-cache.json', import.meta.url),
-    maxNew: Number(process.env.HASH_MAX_NEW ?? 12000),
+    maxNew: Number(process.env.HASH_MAX_NEW ?? 60000),
     ua: UA,
   });
   await writeFile(new URL('hashes.json', OUT), JSON.stringify({ v: 1, sources }));

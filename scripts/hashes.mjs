@@ -4,7 +4,7 @@ let sharpLib = null;
 const sharp = async (buf) => (sharpLib ??= (await import('sharp')).default)(buf);
 import { readFile, writeFile } from 'node:fs/promises';
 import { hashRegion } from '../public/phash.js';
-const V = 'v2:'; // version du calcul : une nouvelle version recalcule tout
+const V = 'v3:'; // version du calcul : une nouvelle version recalcule tout
 
 // image → niveaux de gris, 256 px de large (comme l'appli avant le recadrage)
 export async function grayFromBuffer(buf, width = 256) {
@@ -20,7 +20,7 @@ export async function hashBuffer(buf) {
 }
 
 // entries : [{ key, id, url }] ; renvoie { key: [[id, hash], …] }
-export async function buildHashes(entries, { cachePath, concurrency = 16, maxNew = 40000, ua } = {}) {
+export async function buildHashes(entries, { cachePath, concurrency = 16, maxNew = 60000, ua } = {}) {
   let cache = {};
   try { cache = JSON.parse(await readFile(cachePath, 'utf8')); } catch {}
   const todo = entries.filter((e) => !(cache[e.url] ?? '').startsWith(V)).slice(0, maxNew);
