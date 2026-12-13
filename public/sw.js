@@ -1,5 +1,5 @@
 // Cache de l'appli pour un usage hors-ligne. Incrémente VERSION à chaque modif du front.
-const VERSION = 'v23';
+const VERSION = 'v24';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'scan.js', 'sync.js', 'social.js', 'manifest.webmanifest', 'icons/icon.svg'];
 
 self.addEventListener('install', (e) => {
