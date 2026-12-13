@@ -320,6 +320,37 @@ main { position: relative; }
   background: var(--sleeve-2); vertical-align: middle; margin: 0 2px; font-weight: 700; }
 .steps .key svg { width: 18px; height: 18px; fill: none; stroke: var(--paper); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
+/* ---------- Collections (extensions) ---------- */
+.binder-mode { margin: 0 0 10px; }
+.set-row { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; font: inherit; color: inherit;
+  background: var(--sleeve); border: 1px solid var(--line); border-radius: 16px; padding: 12px; margin-bottom: 10px; cursor: pointer; }
+.set-row .thumbs { position: relative; width: 58px; height: 64px; flex: none; }
+.set-row .thumbs img, .set-row .thumbs span { position: absolute; width: 40px; aspect-ratio: 63/88; border-radius: 3px; object-fit: cover; background: var(--sleeve-2); top: 2px; }
+.set-row .thumbs > :nth-child(1) { left: 0; transform: rotate(-8deg); }
+.set-row .thumbs > :nth-child(2) { left: 9px; transform: rotate(0deg); }
+.set-row .thumbs > :nth-child(3) { left: 18px; transform: rotate(8deg); }
+.set-row .meta { flex: 1; min-width: 0; }
+.set-row .meta > span { display: block; }
+.set-row .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.set-row .sub { color: var(--muted); font-size: 13px; }
+.progress { height: 6px; border-radius: 999px; background: var(--ink); overflow: hidden; margin: 7px 0 4px; }
+.progress i { display: block; height: 100%; border-radius: 999px; background: var(--foil); }
+.progress.done i { background: var(--up); }
+.set-row .amt { text-align: right; font-weight: 600; white-space: nowrap; }
+.set-row .amt small { display: block; font-weight: 500; color: var(--muted); font-size: 12px; }
+.set-head { margin: 2px 0 12px; }
+.set-head h2 { font-size: 22px; font-weight: 800; margin: 6px 0 2px; letter-spacing: -.01em; }
+.set-head .progress { height: 10px; margin: 10px 0 6px; }
+.set-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 12px; }
+.set-stats div { background: var(--sleeve); border: 1px solid var(--line); border-radius: 14px; padding: 10px; }
+.set-stats span { display: block; font-size: 17px; font-weight: 700; }
+.set-stats small { color: var(--muted); font-size: 12px; }
+.back-link { background: none; border: 0; color: var(--muted); font: 500 14px var(--font); padding: 4px 0; cursor: pointer; }
+.pocket.missing .tcg { filter: grayscale(1); opacity: .28; }
+.pocket.missing .num { position: absolute; inset: 0; display: grid; place-items: center; font-weight: 800; font-size: 15px; color: var(--paper); text-shadow: 0 1px 6px #000; }
+.pocket.missing .plus { position: absolute; right: 7px; bottom: 7px; width: 22px; height: 22px; border-radius: 50%; background: var(--sleeve-2); color: var(--paper); display: grid; place-items: center; font-weight: 700; font-size: 15px; }
+.pocket .wishmark { position: absolute; left: 7px; top: 7px; font-size: 11px; font-weight: 800; padding: 1px 6px; border-radius: 6px; background: var(--foil); color: var(--ink); }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
