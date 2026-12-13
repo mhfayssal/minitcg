@@ -44,6 +44,16 @@ export function diffForPush(collection, synced, now = Date.now()) {
 }
 const sigOf = (c) => { const { updatedAt, ...rest } = c; return JSON.stringify(rest); };
 
+// classeurs modèles : le plus récent l'emporte, les suppressions sont gardées comme marques
+export function mergeBinders(a = [], b = []) {
+  const m = new Map();
+  for (const x of [...a, ...b]) {
+    const cur = m.get(x.id);
+    if (!cur || (x.updatedAt ?? 0) > (cur.updatedAt ?? 0)) m.set(x.id, x);
+  }
+  return [...m.values()];
+}
+
 export function mergeHistory(a = [], b = []) {
   const m = new Map(b.map((h) => [h.day, h]));
   for (const h of a) m.set(h.day, h); // l'appareil gagne pour un même jour
@@ -76,7 +86,8 @@ export function publicCard(c, valueEur) {
 }
 const PROJ_VERSION = 2; // 2 : ajout du gradage
 
-export function createSync({ getCollection, getHistory, applyRemote, onState, project, getProfile }) {
+export function createSync({ getCollection, getHistory, getBinders = () => [], applyBinders, onState, applyRemote, project, getProfile }) {
+  let bindersSig = '';
   let user = null;
   let synced = new Map();
   let unsub = [];
@@ -93,12 +104,18 @@ export function createSync({ getCollection, getHistory, applyRemote, onState, pr
     set('syncing');
     const cardsRef = F.collection(db, 'users', u.uid, 'cards');
     const histRef = F.doc(db, 'users', u.uid, 'meta', 'history');
+    const bindersRef = F.doc(db, 'users', u.uid, 'meta', 'binders');
     try {
       const [snap, hist] = await Promise.all([F.getDocs(cardsRef), F.getDoc(histRef)]);
       const remote = snap.docs.map((d) => d.data());
       synced = new Map(remote.map((c) => [c.uid, sigOf(c)]));
       const merged = mergeCollections(getCollection(), remote);
       const history = mergeHistory(getHistory(), hist.exists() ? hist.data().items : []);
+      try {
+        const bd = await F.getDoc(bindersRef);
+        const mergedB = mergeBinders(getBinders(), bd.exists() ? bd.data().items : []);
+        if (JSON.stringify(mergedB) !== JSON.stringify(getBinders())) await applyBinders?.(mergedB);
+      } catch {}
       await applyRemote(merged, history, { first: true, added: merged.length - getCollection().length });
       await push(true);
       await ensureProjection();
@@ -132,6 +149,12 @@ export function createSync({ getCollection, getHistory, applyRemote, onState, pr
       }
       if (changed) applyRemote(col, null, { first: false });
     }, (e) => set('error', { message: e.message })));
+    unsub.push(F.onSnapshot(bindersRef, (d) => {
+      if (d.metadata.hasPendingWrites || !d.exists()) return;
+      const mergedB = mergeBinders(getBinders(), d.data().items ?? []);
+      const sig = JSON.stringify(mergedB);
+      if (sig !== JSON.stringify(getBinders())) { bindersSig = sig; applyBinders?.(mergedB); }
+    }, () => {}));
   }
 
   async function push(force = false) {
@@ -162,6 +185,8 @@ export function createSync({ getCollection, getHistory, applyRemote, onState, pr
       upserts.forEach((u) => synced.set(u.card.uid, u.sig));
       deletes.forEach((id) => synced.delete(id));
       await F.setDoc(F.doc(db, 'users', user.uid, 'meta', 'history'), { items: getHistory().slice(-730), updatedAt: Date.now() });
+      const bsig = JSON.stringify(getBinders());
+      if (bsig !== bindersSig) { await F.setDoc(F.doc(db, 'users', user.uid, 'meta', 'binders'), { items: JSON.parse(bsig), updatedAt: Date.now() }); bindersSig = bsig; }
       await writeProfile();
       set('ok', { at: Date.now() });
     } catch (e) {
