@@ -2241,8 +2241,8 @@ function evDetail(x) {
     <h3>Les cartes qui font la valeur</h3>
     <ul class="ev-chase">${x.chase.map((c) => `<li><button data-card="${esc(c.id)}"><span>${esc(c.name)}<small>${esc(c.rarity)}</small></span><span><b>${eur(c.price)}</b><small>1 booster sur ${c.oneIn.toLocaleString('fr-FR')}</small></span></button></li>`).join('')}</ul>
     <h3>Par rareté</h3>
-    <table class="ev-table"><thead><tr><th>Rareté</th><th>Cartes</th><th>Cote moyenne</th><th>Chance</th></tr></thead>
-      <tbody>${x.byRarity.map((r) => `<tr><td>${esc(r.label)}</td><td>${r.cards}</td><td>${eur(r.avg)}</td><td>${r.oneIn ? `1 sur ${r.oneIn}` : 'chaque booster'}</td></tr>`).join('')}</tbody></table>
+    <table class="ev-table"><thead><tr><th>Rareté</th><th>Cartes</th><th>Cote moy.</th><th>Par booster</th></tr></thead>
+      <tbody>${x.byRarity.map((r) => `<tr><td>${esc(r.label)}</td><td>${r.cards}</td><td>${eur(r.avg)}</td><td>${r.oneIn ? `1 sur ${r.oneIn}` : '—'}</td></tr>`).join('')}</tbody></table>
     <p class="hint">Chance d’une carte à 50 € et plus : ${oneIn(x.hit['50'])} booster${x.hit['50'] > 0 ? 's' : ''}.</p>
   </div>`;
 }

@@ -416,7 +416,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
 .ev-cta small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
 .ev-cta > span:last-child { font-size: 22px; color: var(--muted); }
 #view-home .ev-cta { margin: 0 0 14px; }
-.ev-head { display: flex; align-items: center; gap: 10px; }
+.ev-head { display: flex; align-items: center; justify-content: flex-start; gap: 10px; }
 .ev-head h1 { margin: 0; }
 .ev-intro { margin: 6px 0 14px; font-size: 13px; }
 .ev-item { border-radius: 18px; background: var(--sleeve); margin-bottom: 10px; overflow: hidden; }
