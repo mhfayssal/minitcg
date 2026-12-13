@@ -220,7 +220,7 @@ async function buildCardmarketSealed() {
 // Format d'un produit scellé, d'après son nom Cardmarket (les catégories mélangent les formats)
 export function formatOf(name) {
   const n = String(name);
-  if (/case|blister|build & battle|coin|checklane|pok[eé]mon center|\(\d+ cards?\)|fun pack|code|half|mini|tin|collection|premium/i.test(n)) return null;
+  if (/\b(case|blister|build & battle|coins?|checklane|pok[eé]mon center|fun pack|code|half|mini|tins?|collection|premium)\b|\(\d+ cards?\)/i.test(n)) return null;
   if (/elite trainer box/i.test(n)) return 'etb';
   if (/booster bundle/i.test(n)) return 'bundle';
   if (/booster box|display/i.test(n)) return 'display';
