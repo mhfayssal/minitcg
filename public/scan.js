@@ -1,3 +1,4 @@
+import { hashVariants } from './phash.js';
 // Scan de carte : photo → OCR (Tesseract.js, dans le navigateur) → numéro de carte.
 
 const CFG = {
@@ -344,6 +345,39 @@ async function getWorker() {
     })().catch((e) => { workerP = null; throw e; });
   }
   return workerP;
+}
+
+// ---------- Empreinte visuelle ----------
+// Même calcul que la génération nocturne (phash.js) : la zone autour de la carte réduite à 256 px de large
+// en niveaux de gris, puis les empreintes de plusieurs cadrages autour de la carte repérée.
+export function imageHashes(src, rect) {
+  const { w, h } = dims(src);
+  const R = rect ?? { x: w * 0.06, y: h * 0.06, w: w * 0.88, h: h * 0.88 };
+  // marge autour de la carte, pour pouvoir décaler et agrandir le cadrage
+  const m = 0.1;
+  const ex = Math.max(0, R.x - R.w * m), ey = Math.max(0, R.y - R.h * m);
+  const ew = Math.min(w - ex, R.w * (1 + 2 * m)), eh = Math.min(h - ey, R.h * (1 + 2 * m));
+  // réduction par étapes (÷ 2) pour moyenner proprement, puis 256 px de large
+  let cur = src, sx = ex, sy = ey, cw = ew, ch = eh;
+  while (cw / 2 >= 256) {
+    const c = document.createElement('canvas');
+    c.width = Math.round(cw / 2); c.height = Math.round(ch / 2);
+    const x = c.getContext('2d');
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(cur, sx, sy, cw, ch, 0, 0, c.width, c.height);
+    cur = c; sx = 0; sy = 0; cw = c.width; ch = c.height;
+  }
+  const W = 256, H = Math.max(1, Math.round((eh / ew) * 256));
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(cur, sx, sy, cw, ch, 0, 0, W, H);
+  const d = ctx.getImageData(0, 0, W, H).data;
+  const g = new Float64Array(W * H);
+  for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+  const k = W / ew;
+  return hashVariants(g, W, H, { x: (R.x - ex) * k, y: (R.y - ey) * k, w: R.w * k, h: R.h * k });
 }
 
 // ---------- Nom en japonais ou en chinois ----------
