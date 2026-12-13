@@ -31,10 +31,11 @@ const SOURCES = {
   gundam: { label: 'Gundam', game: 'Gundam', lang: 'EN', kind: 'index' },
   'dbs-fw': { label: 'DB Fusion World', game: 'Dragon Ball', lang: 'EN', kind: 'index' },
   'dbs-masters': { label: 'DB Masters', game: 'Dragon Ball', lang: 'EN', kind: 'index' },
+  'one-piece': { label: 'One Piece', game: 'One Piece', lang: 'EN', kind: 'index' },
   sealed: { label: 'Scellé', game: 'Pokémon', lang: 'FR', kind: 'index', sealed: true },
 };
-const GAMES = ['Pokémon', 'Gundam', 'Dragon Ball', 'Autre'];
-const GAME_COLOR = { 'Pokémon': 'var(--g-pokemon)', Gundam: 'var(--g-gundam)', 'Dragon Ball': 'var(--g-db)', Autre: 'var(--g-autre)' };
+const GAMES = ['Pokémon', 'Gundam', 'Dragon Ball', 'One Piece', 'Autre'];
+const GAME_COLOR = { 'Pokémon': 'var(--g-pokemon)', Gundam: 'var(--g-gundam)', 'Dragon Ball': 'var(--g-db)', 'One Piece': 'var(--g-op)', Autre: 'var(--g-autre)' };
 const LANGS = ['FR', 'JP', 'CN', 'EN', 'KR', 'Autre'];
 const CONDITIONS = ['NM', 'EX', 'GD', 'LP', 'PL'];
 // ---------- Cartes gradées ----------
@@ -44,7 +45,7 @@ const coName = (g) => (g?.co === 'Autre' ? g.coName || '' : g?.co || '');
 const GRADES = ['10', '9.5', '9', '8.5', '8', '7.5', '7', '6.5', '6', '5.5', '5', '4.5', '4', '3.5', '3', '2.5', '2', '1.5', '1', 'Authentique'];
 // ---------- Scellé ----------
 const isSealed = (c) => c?.source === 'sealed';
-const SEALED_GAME = { pokemon: ['Pokémon', 'FR'], 'pokemon-jp': ['Pokémon', 'JP'], gundam: ['Gundam', 'EN'], 'dbs-fw': ['Dragon Ball', 'EN'], 'dbs-masters': ['Dragon Ball', 'EN'] };
+const SEALED_GAME = { pokemon: ['Pokémon', 'FR'], 'pokemon-jp': ['Pokémon', 'JP'], gundam: ['Gundam', 'EN'], 'dbs-fw': ['Dragon Ball', 'EN'], 'dbs-masters': ['Dragon Ball', 'EN'], 'one-piece': ['One Piece', 'EN'] };
 const isGraded = (c) => !!c?.grading || c?.condition === 'Gradée';
 const gradeText = (c) => {
   const g = c?.grading;
@@ -701,7 +702,7 @@ function renderAll() {
   renderBinder();
   renderWish();
   $('#data-info').textContent = meta.updated
-    ? `Pokémon FR et EN : cotes Cardmarket en euros${meta.cardmarketUpdated ? ` du ${new Date(meta.cardmarketUpdated).toLocaleDateString('fr-FR', { dateStyle: 'long' })}` : ''}. Pokémon JP, Gundam et Dragon Ball : cotes TCGplayer du ${new Date(meta.updated).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' })}, converties à 1 $ = ${String(meta.usdToEur).replace('.', ',')} €.`
+    ? `Pokémon FR et EN : cotes Cardmarket en euros${meta.cardmarketUpdated ? ` du ${new Date(meta.cardmarketUpdated).toLocaleDateString('fr-FR', { dateStyle: 'long' })}` : ''}. Pokémon JP, Gundam, Dragon Ball et One Piece : cotes TCGplayer du ${new Date(meta.updated).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' })}, converties à 1 $ = ${String(meta.usdToEur).replace('.', ',')} €.`
     : 'Les cotes TCGplayer arriveront après le premier passage du workflow GitHub.';
 }
 
@@ -1261,7 +1262,7 @@ async function candidatesFor(res) {
     rows.push(...await findInIndex('pokemon-jp', sameNumber(n, total)).catch(() => []));
   }
   for (const code of res.codes) {
-    for (const key of ['gundam', 'dbs-fw', 'dbs-masters']) rows.push(...await findInIndex(key, (numStr) => numStr === code || numStr.startsWith(code)).catch(() => []));
+    for (const key of ['gundam', 'dbs-fw', 'dbs-masters', 'one-piece']) rows.push(...await findInIndex(key, (numStr) => numStr === code || numStr.startsWith(code)).catch(() => []));
   }
   return rows;
 }

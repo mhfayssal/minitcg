@@ -17,6 +17,7 @@ export const GAMES = [
   { key: 'gundam', label: 'Gundam Card Game', match: /gundam/i },
   { key: 'dbs-fw', label: 'Dragon Ball Super Fusion World', match: /dragon ball super.*fusion/i },
   { key: 'dbs-masters', label: 'Dragon Ball Super Masters', match: /^dragon ball super(?!.*fusion)/i },
+  { key: 'one-piece', label: 'One Piece Card Game', match: /^one piece card game$/i },
 ];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -393,6 +394,16 @@ async function main() {
       sealedRows.push([`tp-${x.id}`, x.name, x.set, sealedType(x.name), game.key, { normal: Math.round(usd * meta.usdToEur * 100) / 100 }, '', `tp:${x.id}`, '', null]);
     }
     console.log(`  + ${sealed.length} produits scellés`);
+    // relevé des raretés et des variantes (pour le calcul de rentabilité)
+    const rar = new Map(), tag = new Map();
+    for (const c of cards) {
+      rar.set(c[4], (rar.get(c[4]) ?? 0) + 1);
+      for (const m of String(c[1]).matchAll(/\(([^)]{1,30})\)/g)) tag.set(m[1], (tag.get(m[1]) ?? 0) + 1);
+    }
+    console.log(`  raretés : ${[...rar].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, v]) => `${k}=${v}`).join(' | ')}`);
+    console.log(`  variantes : ${[...tag].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([k, v]) => `${k}=${v}`).join(' | ')}`);
+    const big = groups.slice().sort((a, b) => (b.publishedOn ?? '').localeCompare(a.publishedOn ?? '')).slice(0, 6).map((g) => `${g.groupId}:${g.name}:${g.abbreviation ?? ''}`);
+    console.log(`  sets récents : ${big.join(' | ')}`);
     if (game.key === 'pokemon-jp') for (const r of cards) r[6] = enToFr.get(baseName(r[1])) ?? '';
     await writeFile(new URL(`${game.key}.json`, OUT), JSON.stringify({ currency: 'USD', cards }));
     meta.games[game.key] = { label: game.label, categoryId: cat.categoryId, cards: cards.length };

@@ -9,7 +9,7 @@
   --up: #7bdcaa;
   --down: #ff9189;
   --foil: linear-gradient(100deg, #8ee8dc 0%, #b9a2ff 40%, #ffbfdc 68%, #ffe6a3 100%);
-  --g-pokemon: #ffd866; --g-gundam: #8fb8ff; --g-db: #ff9f5a; --g-autre: #b9b3d6;
+  --g-pokemon: #ffd866; --g-gundam: #8fb8ff; --g-db: #ff9f5a; --g-op: #ff6f7d; --g-autre: #b9b3d6;
   --font: "Bricolage Grotesque", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --safe-b: env(safe-area-inset-bottom);
   color-scheme: dark;
