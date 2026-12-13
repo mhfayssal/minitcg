@@ -454,3 +454,29 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
 .scan-frame[data-q="move"], .scan-frame[data-q="blur"] { outline-color: #ffbf69; }
 .scan-frame[data-q="glare"] { outline-color: #ffe6a3; }
 .scan-frame[data-q="move"] .scan-zone::after, .scan-frame[data-q="blur"] .scan-zone::after { animation-play-state: paused; opacity: .35; }
+
+/* Scan d'une page de classeur */
+.page-cta { width: 100%; display: flex; gap: 14px; align-items: center; margin-top: 10px; padding: 14px 18px; border-radius: 20px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--sleeve); color: var(--paper); font: inherit; text-align: left; }
+.page-cta strong { display: block; font-size: 16px; }
+.page-cta small { color: var(--muted); font-size: 13px; }
+.page-ico { width: 46px; height: 46px; flex: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 7px; border-radius: 14px; background: var(--ink); }
+.page-ico i { border-radius: 2px; background: var(--foil); opacity: .85; }
+.grid-seg { margin: 12px 0 4px; }
+.page-scan h3 { font-size: 14px; color: var(--muted); margin: 6px 0; }
+.page-grid { display: grid; grid-template-columns: repeat(var(--cols), 1fr); gap: 6px; margin: 10px 0 4px; }
+.pocket-scan { position: relative; aspect-ratio: 63 / 88; border-radius: 8px; overflow: hidden; border: 2px solid transparent; padding: 0; background: var(--ink); cursor: pointer; font: inherit; color: var(--paper); }
+.pocket-scan img, .pocket-scan .ph { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.pocket-scan.reading img { opacity: .55; }
+.pocket-scan.skip img, .pocket-scan.empty img { opacity: .3; filter: grayscale(1); }
+.pocket-scan.sure { border-color: var(--up, #7fe3b4); }
+.pocket-scan.maybe { border-color: #ffe6a3; }
+.pocket-scan.unknown { border-color: var(--down, #ff9bb0); }
+.pocket-scan.sel { outline: 3px solid var(--paper); outline-offset: 1px; }
+.ps-state { position: absolute; top: 4px; left: 4px; font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 5px; background: rgba(23,21,42,.85); }
+.ps-name { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 5px 4px; font-size: 10.5px; line-height: 1.15; text-align: left;
+  background: linear-gradient(transparent, rgba(23,21,42,.92)); }
+.page-pick .rows li { cursor: pointer; border-radius: 10px; }
+.page-pick .rows li.on { background: rgba(239,234,248,.1); outline: 1px solid var(--paper); }
+.btn[disabled] { opacity: .45; pointer-events: none; }
+.page-pick .sheet-actions { flex-wrap: wrap; } .page-pick .sheet-actions .btn { flex: 1 1 auto; }

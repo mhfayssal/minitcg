@@ -415,6 +415,71 @@ export async function readCjkName(src, rect, prefer = 'jpn') {
 }
 
 // Lit la photo : d'abord le bas de la carte (où sont les numéros), puis la carte entière si besoin.
+// ---------- Page de classeur ----------
+// Une photo de page entière (3 × 3, 4 × 3 ou 4 × 4 pochettes) : on la découpe en pochettes, on repère la carte
+// dans chacune et on lit ses zones de numéro. Chaque pochette est rendue dès qu'elle est lue (onCell), avec une
+// image de la carte pour la comparaison d'illustration.
+export async function scanPage(file, { cols = 3, rows = 3 } = {}, onCell) {
+  const bmp = await toBitmap(file);
+  const { w, h } = dims(bmp);
+  const worker = await getWorker();
+  // la page remplit la photo : petite marge autour, puis grille régulière
+  const mx = w * 0.02, my = h * 0.02;
+  const cw = (w - 2 * mx) / cols, ch = (h - 2 * my) / rows;
+  const out = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const cell = { x: mx + c * cw, y: my + r * ch, w: cw, h: ch };
+      // la pochette seule, en image, pour y repérer la carte
+      const can = document.createElement('canvas');
+      const k = Math.min(1.5, 1200 / cell.w); // les petites pochettes sont agrandies un peu
+      can.width = Math.round(cell.w * k); can.height = Math.round(cell.h * k);
+      can.getContext('2d').drawImage(bmp, cell.x, cell.y, cell.w, cell.h, 0, 0, can.width, can.height);
+      const found = detectCard(can);
+      const area = found ? (found.w * found.h) / (can.width * can.height) : 0;
+      // carte repérée si elle occupe une bonne part de la pochette, sinon la pochette un peu rognée
+      const rect = area > 0.35 ? found : { x: can.width * 0.05, y: can.height * 0.04, w: can.width * 0.9, h: can.height * 0.92 };
+      const empty = isEmptyPocket(can, rect);
+      let text = '';
+      let res = { pokemon: [], codes: [], promos: [], setCodes: [] };
+      if (!empty) {
+        // zones de numéro de la carte, puis lectures plus larges et plus agrandies si rien n'est sorti
+        const tries = [
+          ...ZONES.slice(0, 5).map(({ psm, ...z }) => ({ psm, crop: { ...z, rect } })),
+          { psm: '11', crop: { rect, y0: 0.8, y1: 1, x0: 0, x1: 0.7, targetW: 1600, adaptive: true } },
+          { psm: '11', crop: { rect, y0: 0.8, y1: 1, x0: 0, x1: 0.7, targetW: 1600 } },
+          { psm: '11', crop: { rect, y0: 0.82, y1: 1, x0: 0.3, x1: 1, targetW: 1600, adaptive: true } },
+        ];
+        for (const { psm, crop } of tries) {
+          text += `\n${await readZone(worker, prepare(can, crop), psm, crop.adaptive)}`;
+          res = parseNumbers(text);
+          if (res.pokemon.length || res.codes.length || res.promos.length) break;
+        }
+      }
+      const thumb = await thumbnail(can, 240, rect);
+      const item = { index: out.length, row: r, col: c, empty, ...res, text, thumb, photo: can, rect };
+      out.push(item);
+      onCell?.(item);
+    }
+  }
+  return out;
+}
+
+// Pochette vide : presque pas de détails (fond uni du classeur ou plastique)
+function isEmptyPocket(can, rect) {
+  const W = 48, H = 64;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(can, rect.x, rect.y, rect.w, rect.h, 0, 0, W, H);
+  const d = ctx.getImageData(0, 0, W, H).data;
+  let sum = 0, sq = 0;
+  const n = W * H;
+  for (let i = 0; i < d.length; i += 4) { const g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; sum += g; sq += g * g; }
+  const sd = Math.sqrt(sq / n - (sum / n) ** 2);
+  return sd < 14;
+}
+
 export async function scanCard(file, onProgress) {
   progressCb = onProgress;
   const bmp = await toBitmap(file);
