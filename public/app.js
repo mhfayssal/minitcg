@@ -2062,6 +2062,8 @@ function showView(v, { focus = true } = {}) {
 document.querySelectorAll('.dock button').forEach((b) => (b.onclick = () => { buzz(6); showView(b.dataset.view); }));
 document.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => showView(b.dataset.go)));
 $('#settings-btn').onclick = () => showView('settings');
+document.querySelectorAll('[data-ev]').forEach((b) => (b.onclick = () => openEv()));
+$('#ev-back').onclick = () => showView(evFrom);
 $('#share-btn').onclick = () => openShareSheet();
 $('#prof-back').onclick = () => {
   if (location.hash.startsWith('#/c/')) window.history.replaceState(null, '', location.pathname);
@@ -2184,6 +2186,83 @@ $('#import-btn').addEventListener('click', (e) => {
   $('#import-btn').dataset.asked = '1';
   openAccountSheet('import');
 });
+
+// ---------- Rentabilité des boosters ----------
+let evData = null;
+let evFrom = 'add';
+let evOpen = null;
+const EV_FORMATS = { booster: 'Booster', display: 'Display', etb: 'ETB', bundle: 'Bundle' };
+async function openEv() {
+  evFrom = document.querySelector('.view.active')?.id.replace('view-', '') || 'add';
+  if (evFrom === 'ev') evFrom = 'add';
+  showView('ev');
+  if (!evData) {
+    $('#ev-list').innerHTML = '<p class="empty">Chargement…</p>';
+    try { evData = await (await fetch('data/ev.json', { cache: 'no-cache' })).json(); } catch {
+      $('#ev-list').innerHTML = '<p class="empty">Le calcul n’est pas encore disponible. Il est mis à jour chaque nuit, reviens demain.</p>';
+      return;
+    }
+  }
+  renderEv();
+}
+const evVerdict = (pct) => (pct >= 100 ? ['good', 'Vaut le coup'] : pct >= 70 ? ['mid', 'Correct'] : ['bad', 'À éviter']);
+const oneIn = (p) => (p > 0 ? `1 sur ${Math.max(1, Math.round(1 / p)).toLocaleString('fr-FR')}` : 'quasi jamais');
+function renderEv() {
+  const fmts = Object.keys(EV_FORMATS).filter((f) => evData.sets.some((x) => x.formats[f]));
+  if (!fmts.includes(prefs.evFormat)) prefs.evFormat = fmts[0] ?? 'booster';
+  const f = prefs.evFormat;
+  $('#ev-format').innerHTML = fmts.map((k) => `<button data-f="${k}" class="${k === f ? 'on' : ''}" role="tab" aria-selected="${k === f}">${EV_FORMATS[k]}</button>`).join('');
+  $('#ev-format').onclick = (e) => {
+    const b = e.target.closest('[data-f]');
+    if (!b) return;
+    prefs.evFormat = b.dataset.f; savePrefs(); renderEv();
+  };
+  const rows = evData.sets.filter((x) => x.formats[f]).map((x) => ({ ...x, fm: x.formats[f], pct: Math.round((x.ev / x.formats[f].perPack) * 100) }))
+    .sort((a, b) => b.pct - a.pct);
+  const upd = evData.updated ? new Date(evData.updated).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }) : '';
+  $('#ev-list').innerHTML = rows.map((x) => {
+    const [cls, word] = evVerdict(x.pct);
+    const big = x.chase[0];
+    const open = evOpen === x.id;
+    return `<article class="ev-item ${open ? 'open' : ''}" data-id="${esc(x.id)}">
+      <button class="ev-sum" aria-expanded="${open}">
+        <span class="ev-name">${esc(x.name)}</span><span class="ev-chip ${cls}">${word}</span>
+        <span class="ev-sub">${eur(x.fm.perPack)} le booster${f === 'booster' ? '' : ` (${esc(EV_FORMATS[f])} à ${eur(x.fm.price)}, ${x.fm.packs} boosters)`} · ${eur(x.ev)} de cartes en moyenne</span>
+        <span class="ev-meter"><span class="${cls}" style="width:${Math.min(100, x.pct / 2)}%"></span><i></i></span>
+        <span class="ev-facts"><span><b>${x.pct} %</b> rentabilité</span><span>Carte à 20 € et plus : <b>${oneIn(x.hit['20'])}</b></span></span>
+        ${big ? `<span class="ev-sub">Le gros lot : ${esc(big.name)}, ${eur(big.price)}</span>` : ''}
+      </button>
+      ${open ? evDetail(x) : ''}
+    </article>`;
+  }).join('') + `<p class="hint ev-foot">Cotes Cardmarket${upd ? ` du ${upd}` : ''}. Les taux de tirage ne sont pas publiés par Pokémon : ce sont des estimations faites sur des milliers d’ouvertures, donc des moyennes. La valeur des cartes est celle de la revente : revendre des communes demande du temps.</p>`;
+}
+function evDetail(x) {
+  return `<div class="ev-detail">
+    <h3>Les cartes qui font la valeur</h3>
+    <ul class="ev-chase">${x.chase.map((c) => `<li><button data-card="${esc(c.id)}"><span>${esc(c.name)}<small>${esc(c.rarity)}</small></span><span><b>${eur(c.price)}</b><small>1 booster sur ${c.oneIn.toLocaleString('fr-FR')}</small></span></button></li>`).join('')}</ul>
+    <h3>Par rareté</h3>
+    <table class="ev-table"><thead><tr><th>Rareté</th><th>Cartes</th><th>Cote moyenne</th><th>Chance</th></tr></thead>
+      <tbody>${x.byRarity.map((r) => `<tr><td>${esc(r.label)}</td><td>${r.cards}</td><td>${eur(r.avg)}</td><td>${r.oneIn ? `1 sur ${r.oneIn}` : 'chaque booster'}</td></tr>`).join('')}</tbody></table>
+    <p class="hint">Chance d’une carte à 50 € et plus : ${oneIn(x.hit['50'])} booster${x.hit['50'] > 0 ? 's' : ''}.</p>
+  </div>`;
+}
+$('#ev-list').onclick = async (e) => {
+  const card = e.target.closest('[data-card]');
+  if (card) {
+    // ouvre la fiche d'ajout (classeur ou wishlist) de la carte française
+    try {
+      const idx = await loadIndex('pokemon-fr');
+      const row = catalogOf(idx)?.byRef.get(card.dataset.card);
+      if (row) return addFromResult(rowFromIndex('pokemon-fr', row));
+    } catch {}
+    return toast('Carte introuvable dans le catalogue');
+  }
+  const item = e.target.closest('.ev-sum');
+  if (!item) return;
+  const id = item.closest('[data-id]').dataset.id;
+  evOpen = evOpen === id ? null : id;
+  renderEv();
+};
 
 // ---------- Compte et synchronisation ----------
 const G_LOGO = '<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.5l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.8 6C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 7l7.4 5.7c4.3-4 6.9-9.9 6.9-17.2z"/><path fill="#FBBC05" d="M10.5 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.2.8-4.7l-7.8-6C1 16.6 0 20.2 0 24s1 7.4 2.7 10.7l7.8-6z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.8 6C6.6 42.6 14.6 48 24 48z"/></svg>';

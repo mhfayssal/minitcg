@@ -408,3 +408,39 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
   display: flex; flex-direction: column; justify-content: space-between; padding: 8cqw 7cqw; box-shadow: 0 6cqw 12cqw -6cqw rgba(0,0,0,.7), inset 0 -10cqw 0 rgba(23,21,42,.12); }
 .box-type { align-self: flex-start; font-weight: 800; font-size: 10cqw; padding: 1.5cqw 4cqw; border-radius: 3cqw; background: var(--ink); color: var(--paper); }
 .box-name { font-weight: 700; font-size: 9cqw; line-height: 1.12; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* Rentabilité des boosters */
+.ev-cta { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0 0; padding: 14px 16px;
+  border-radius: 18px; border: 1px solid var(--line); background: var(--sleeve); color: var(--paper); font: inherit; text-align: left; cursor: pointer; }
+.ev-cta strong { display: block; font-size: 15px; }
+.ev-cta small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+.ev-cta > span:last-child { font-size: 22px; color: var(--muted); }
+#view-home .ev-cta { margin: 0 0 14px; }
+.ev-head { display: flex; align-items: center; gap: 10px; }
+.ev-head h1 { margin: 0; }
+.ev-intro { margin: 6px 0 14px; font-size: 13px; }
+.ev-item { border-radius: 18px; background: var(--sleeve); margin-bottom: 10px; overflow: hidden; }
+.ev-sum { display: grid; grid-template-columns: 1fr auto; gap: 5px 10px; width: 100%; padding: 14px 16px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ev-name { font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
+.ev-chip { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 7px; color: var(--ink); align-self: start; white-space: nowrap; }
+.ev-chip.good, .ev-meter .good { background: var(--up, #7fe3b4); }
+.ev-chip.mid, .ev-meter .mid { background: #ffe6a3; }
+.ev-chip.bad, .ev-meter .bad { background: var(--down, #ff9bb0); }
+.ev-sub { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }
+.ev-meter { grid-column: 1 / -1; position: relative; height: 8px; border-radius: 5px; background: var(--ink); overflow: hidden; margin-top: 3px; }
+.ev-meter > span { position: absolute; inset: 0 auto 0 0; border-radius: 5px; }
+.ev-meter i { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; background: var(--paper); opacity: .7; }
+.ev-facts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+.ev-facts b { font-variant-numeric: tabular-nums; }
+.ev-detail { padding: 0 16px 16px; }
+.ev-detail h3 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 8px 0 6px; }
+.ev-chase { list-style: none; margin: 0; padding: 0; }
+.ev-chase button { width: 100%; display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; border: 0; border-top: 1px solid var(--line);
+  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ev-chase small { display: block; color: var(--muted); font-size: 12px; }
+.ev-chase span:last-child { text-align: right; white-space: nowrap; }
+.ev-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ev-table th { text-align: left; color: var(--muted); font-weight: 500; padding: 4px 0; }
+.ev-table td { padding: 6px 0; border-top: 1px solid var(--line); }
+.ev-table th:not(:first-child), .ev-table td:not(:first-child) { text-align: right; }
+.ev-foot { font-size: 12px; margin: 6px 2px 20px; }
