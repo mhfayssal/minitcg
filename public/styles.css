@@ -538,3 +538,6 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
 .tpl-dex { --c: #d9534f; } .tpl-legend { --c: #7d62e8; } .tpl-master { --c: #e8a33d; } .tpl-free { --c: #3fa37c; }
 .bdr-form input { width: 100%; }
 .bdr-form .swatches button { background: var(--c); }
+
+/* ---------- Export ---------- */
+.exp-ico { width: 44px; height: 44px; flex: none; border-radius: 12px; display: grid; place-items: center; font-size: 22px; background: var(--sleeve-2); color: var(--paper); }
