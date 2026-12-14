@@ -711,7 +711,7 @@ function coverOf(covers, x) {
   const [c1, c2, c3] = cv.c ?? [];
   const style = c1 ? `--c1:${c1};--c2:${c2 ?? c1};--c3:${c3 ?? c2 ?? c1}` : '';
   if (cv.logo) return { kind: 'logo', logo: `${cv.logo}.webp`, symbol: cv.symbol ? `${cv.symbol}.webp` : '', style, top };
-  if (cv.pack) return { kind: 'pack', pack: tcgImg(cv.pack), packBig: tcgBig(cv.pack), style, top };
+  if (cv.pack) return { kind: 'pack', pack: tcgImg(cv.pack), packBig: tcgBig(cv.pack), box: cv.box ?? null, style, top };
   return { kind: 'cards', style, top };
 }
 const setCode = (x) => {
@@ -721,9 +721,17 @@ const setCode = (x) => {
   const m = String(x.name).match(/^([A-Z]{1,5}[-\d.]*[A-Z]?\d*[a-z]?)\s*[:\s]/);
   return m ? m[1] : '';
 };
+// photo de produit TCGplayer (fond blanc) : on n'affiche que le cadre du paquet, mesuré au build
+function packHTML(src, box, cls, fallback = '') {
+  const onerr = fallback ? ` onerror="this.onerror=null;this.src='${esc(fallback)}'"` : '';
+  if (!box) return `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy"${onerr}>`;
+  const [x, y, w, h, ar] = box;
+  const f = (n) => n.toFixed(2);
+  return `<span class="crop ${cls}" style="aspect-ratio:${ar}"><img src="${esc(src)}" alt="" loading="lazy" style="width:${f(100 / w)}%;height:${f(100 / h)}%;left:${f((-x / w) * 100)}%;top:${f((-y / h) * 100)}%"${onerr}></span>`;
+}
 function coverThumb(cv, x) {
   if (cv.kind === 'logo') return `<span class="cover-thumb" style="${cv.style}"><img src="${esc(cv.logo)}" alt="" loading="lazy" onerror="this.remove()"></span>`;
-  if (cv.kind === 'pack') return `<span class="cover-thumb pack" style="${cv.style}"><img class="blur" src="${esc(cv.pack)}" alt="" loading="lazy"><img src="${esc(cv.pack)}" alt="" loading="lazy"></span>`;
+  if (cv.kind === 'pack') return `<span class="cover-thumb pack" style="${cv.style}">${cv.box ? '' : `<img class="blur" src="${esc(cv.pack)}" alt="" loading="lazy">`}${packHTML(cv.pack, cv.box, 'pack-img')}</span>`;
   const code = setCode(x);
   return `<span class="cover-thumb cards" style="${cv.style}">${cv.top.map((c) => `<img src="${esc(c.img)}" alt="" loading="lazy">`).join('')}${!cv.top.length && code ? `<b>${esc(code)}</b>` : ''}</span>`;
 }
@@ -800,9 +808,10 @@ function renderSetDetail(set, cv = { kind: 'cards', style: '', top: [] }) {
     ? `<img class="cover-logo" src="${esc(cv.logo)}" alt="${esc(set.name)}" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><b class="cover-code" hidden>${esc(code || set.name)}</b>
        <span class="cover-sub">${cv.symbol ? `<img class="cover-symbol" src="${esc(cv.symbol)}" alt="" onerror="this.remove()">` : ''}${esc(SOURCES[set.source]?.label ?? set.game)}</span>`
     : cv.kind === 'pack'
-      ? `<div class="cover-row"><img class="cover-pack" src="${esc(cv.packBig)}" alt="" onerror="this.onerror=null;this.src='${esc(cv.pack)}'"><span class="cover-side">${code ? `<b class="cover-code">${esc(code)}</b>` : ''}<span class="cover-sub">${esc(SOURCES[set.source]?.label ?? set.game)}</span></span></div>`
+      ? `<div class="cover-row">${packHTML(cv.packBig, cv.box, 'cover-pack', cv.pack)}<span class="cover-side">${code ? `<b class="cover-code">${esc(code)}</b>` : ''}<span class="cover-sub">${esc(SOURCES[set.source]?.label ?? set.game)}</span></span></div>`
       : `<div class="cover-row"><span class="cover-fan">${cv.top.map((c) => `<img src="${esc(c.img)}" alt="">`).join('')}</span><span class="cover-side">${code ? `<b class="cover-code">${esc(code)}</b>` : ''}<span class="cover-sub">${esc(SOURCES[set.source]?.label ?? set.game)}</span></span></div>`;
-  const blurSrc = cv.kind === 'pack' ? cv.pack : cv.kind === 'cards' ? cv.top[0]?.img : '';
+  // le flou d'une photo sur fond blanc donnerait un voile gris : seulement sans fond blanc détecté
+  const blurSrc = cv.kind === 'pack' ? (cv.box ? '' : cv.pack) : cv.kind === 'cards' ? cv.top[0]?.img : '';
   // Pokémon : les numéros au-delà du total officiel (201/165) sont les secrètes
   let sections = null;
   if (rows && setUI.filter === 'all') {

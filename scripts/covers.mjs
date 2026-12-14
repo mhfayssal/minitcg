@@ -67,7 +67,20 @@ export async function paletteOf(buf) {
   });
 }
 
-const CACHE_V = 'c1:';
+// Photo de produit sur fond blanc : le cadre du paquet seul, en fractions de l'image
+// [x, y, largeur, hauteur, rapport largeur/hauteur du cadre], et l'image recadrée pour les couleurs.
+export async function trimBox(buf) {
+  const s = await sharp();
+  const meta = await s(buf).metadata();
+  const { data, info } = await s(buf).flatten({ background: '#ffffff' }).trim({ background: '#ffffff', threshold: 28 }).toBuffer({ resolveWithObject: true });
+  const x = Math.abs(info.trimOffsetLeft ?? 0), y = Math.abs(info.trimOffsetTop ?? 0);
+  const r = (v) => Math.round(v * 1000) / 1000;
+  // presque rien enlevé : pas de recadrage
+  if (info.width * info.height > meta.width * meta.height * 0.94) return { box: null, buf };
+  return { box: [r(x / meta.width), r(y / meta.height), r(info.width / meta.width), r(info.height / meta.height), r(info.width / info.height)], buf: data };
+}
+
+const CACHE_V = 'c2:';
 export async function buildCovers(entries, { cacheFile, outFile, concurrency = 8 } = {}) {
   let cache = {};
   try { cache = JSON.parse(await readFile(cacheFile, 'utf8')); } catch {}
@@ -80,21 +93,25 @@ export async function buildCovers(entries, { cacheFile, outFile, concurrency = 8
       const url = e.logo ? `${e.logo}.png` : e.packUrl;
       const rec = { ...(e.logo ? { logo: e.logo } : {}), ...(e.symbol ? { symbol: e.symbol } : {}), ...(e.pack ? { pack: e.pack } : {}), ...(e.from ? { from: e.from } : {}) };
       if (!url) continue;
-      let c = cache[CACHE_V + url];
-      if (c === undefined) {
+      let got = cache[CACHE_V + url];
+      if (got === undefined) {
         try {
           const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          c = await paletteOf(Buffer.from(await res.arrayBuffer()));
+          let buf = Buffer.from(await res.arrayBuffer());
+          let box = null;
+          if (!e.logo) ({ box, buf } = await trimBox(buf));
+          got = { c: await paletteOf(buf), box };
           fresh++;
         } catch {
-          c = null; failed++;
+          got = null; failed++;
           // un logo absent (fréquent en FR) : on garde le booster s'il y en a un
           if (e.logo) delete rec.logo;
         }
-        if (c || !e.logo) cache[CACHE_V + url] = c;
+        if (got || !e.logo) cache[CACHE_V + url] = got;
       }
-      if (c) rec.c = c;
+      if (got?.c) rec.c = got.c;
+      if (got?.box) rec.box = got.box;
       if (rec.logo || rec.pack) out[e.key] = rec;
     }
   };

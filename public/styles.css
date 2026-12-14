@@ -663,3 +663,10 @@ body[data-theme] .dock button.on { color: var(--t); }
 .sec-head span + span { color: var(--muted); font-size: 13px; font-weight: 500; }
 #view-binder.set-open > .page-head, #view-binder.set-open > #binder-mode, #view-binder.set-open > #filters, #view-binder.set-open > .tools { display: none; }
 #view-binder.set-open .set-cover { margin-top: calc(-10px - env(safe-area-inset-top)); height: calc(280px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); }
+
+/* photo de produit recadrée sur le paquet (fond blanc retiré) */
+.crop { position: relative; overflow: hidden; display: block; }
+.crop > img { position: absolute; max-width: none; max-height: none; object-fit: fill; }
+.cover-thumb .pack-img { height: 86%; width: auto; max-width: 70%; border-radius: 3px; transform: rotate(-4deg); box-shadow: 0 4px 10px rgba(0,0,0,.45); }
+.cover-thumb img.pack-img { object-fit: contain; }
+span.cover-pack { width: auto; height: 172px; max-width: 150px; border-radius: 6px; transform: rotate(-5deg); box-shadow: 0 16px 30px -8px rgba(0,0,0,.65); }
