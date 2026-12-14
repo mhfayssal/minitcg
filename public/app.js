@@ -4,6 +4,7 @@ import { buildIndex, searchIndex, isSure, MAYBE_D } from './phash.js';
 import { createSync, publicCard } from './sync.js';
 import * as social from './social.js';
 import { makeDex, GEN_LABELS } from './dex.js';
+import { scoreRow } from './importer.js';
 import './alerts.js';
 const { computeAlerts, alertText } = globalThis.ClasseurAlerts;
 
@@ -2634,6 +2635,232 @@ function openExportSheet() {
   };
   sheet.showModal();
 }
+
+// ---------- Import d'une collection (Collectr, Dragon Shield, PokéCardex, Cardmarket, tableur, liste collée) ----------
+const IMPORT_STATE = { sure: 'reconnue', maybe: 'à vérifier', unknown: 'introuvable', skip: 'ignorée' };
+let imp = null;
+const numKey = (n) => {
+  const s = String(n ?? '').toUpperCase().replace(/\s/g, '');
+  const code = s.match(/^([A-Z]{1,5}\d{0,2}[A-Z]?)-(\d{2,3}[A-Z]?)$/);
+  if (code) return `${code[1]}-${code[2]}`;
+  const m = s.match(/(\d+)/);
+  return m ? String(Number(m[1])) : '';
+};
+const impIndex = new Map(); // catalogue → { byNum, byWord }
+async function importIndex(k) {
+  if (impIndex.has(k)) return impIndex.get(k);
+  const idx = await loadIndex(k).catch(() => null);
+  const byNum = new Map(), byWord = new Map(), byId = new Map();
+  for (const r of idx?.cards ?? []) {
+    byId.set(String(r[0]), r);
+    const nk = numKey(r[3]);
+    if (nk) { if (!byNum.has(nk)) byNum.set(nk, []); byNum.get(nk).push(r); }
+    for (const n of [r[1], ...String(r[6] ?? '').split('·')]) {
+      const w = norm(n).split(/\s+/)[0];
+      if (!w) continue;
+      if (!byWord.has(w)) byWord.set(w, []);
+      byWord.get(w).push(r);
+    }
+  }
+  const out = { byNum, byWord, byId };
+  impIndex.set(k, out);
+  return out;
+}
+function importSources(line, prefer) {
+  const g = norm(`${line.game} ${line.set}`);
+  if (/one piece|\bop\d/.test(g) || /^OP\d|^ST\d|^EB\d|^PRB/.test(line.number)) return ['one-piece'];
+  if (/gundam|\bgd\d/.test(g) || /^GD\d/.test(line.number)) return ['gundam'];
+  if (/dragon ball|dbs|fusion world|masters/.test(g) || /^FB\d|^BT\d/.test(line.number)) return ['dbs-fw', 'dbs-masters'];
+  // langue non précisée : celle de la majorité des lignes déjà reconnues dans le fichier, sinon FR, EN et JP
+  return { FR: ['pokemon-fr'], EN: ['pokemon-en'], JP: ['pokemon-jp'], CN: ['pokemon-cn'], KR: ['pokemon-en'], Autre: ['pokemon-en'] }[line.lang] ?? (prefer ? [prefer] : ['pokemon-fr', 'pokemon-en', 'pokemon-jp']);
+}
+async function matchImportLine(line, prefer) {
+  if (line.lang === 'CNS') return { state: 'unknown', rows: [] };
+  // identifiant TCGplayer : la carte exacte (JP, One Piece, Gundam, Dragon Ball)
+  if (line.tp) {
+    for (const k of ['pokemon-jp', 'one-piece', 'gundam', 'dbs-fw', 'dbs-masters']) {
+      const r = (await importIndex(k)).byId.get(String(line.tp));
+      if (r) return { state: 'sure', rows: [rowFromIndex(k, r)] };
+    }
+  }
+  const scored = [];
+  const nk = numKey(line.number);
+  for (const k of importSources(line, prefer)) {
+    const ix = await importIndex(k);
+    let cands = nk ? ix.byNum.get(nk) ?? [] : [];
+    if (!cands.length) cands = ix.byWord.get(norm(line.name).split(/\s+/)[0]) ?? [];
+    for (const r of cands.slice(0, 4000)) {
+      const s = scoreRow(line, r);
+      if (s.score > 2) scored.push({ k, r, ...s });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score);
+  const rows = scored.slice(0, 6).map((x) => rowFromIndex(x.k, x.r));
+  const best = scored[0], second = scored[1];
+  if (!best) return { state: 'unknown', rows: [] };
+  const clear = !second || best.score - second.score >= 2;
+  const state = best.score >= 9 && clear ? 'sure' : best.score >= 5 ? 'maybe' : 'unknown';
+  return { state, rows };
+}
+// variante de la carte d'après « reverse », « holo »… de l'export
+function variantFor(r, printing) {
+  const keys = Object.keys(r.prices ?? {});
+  if (!keys.length) return null;
+  const want = { reverse: /reverse/i, holo: /holo|foil/i, '1st': /1st|first/i, normal: /^normal$/i }[printing] ?? /^normal$/i;
+  return keys.find((k) => want.test(k) && !(printing === 'holo' && /reverse/i.test(k))) ?? keys.find((k) => /^normal$/i.test(k)) ?? keys[0];
+}
+function cardFromImport(line, row) {
+  let card;
+  if (row) {
+    card = cardFromRow(row);
+    const v = variantFor(row, line.printing);
+    if (v) {
+      card.variant = v;
+      const p = row.prices?.[v];
+      if (typeof p === 'number') card.price = { value: p, currency: idxCurrency(row.key), at: Date.now() };
+    }
+    if (line.lang && row.key === 'pokemon-jp') card.lang = line.lang === 'CN' ? 'CN' : 'JP';
+  } else {
+    card = { uid: uid(), source: 'manual', refId: null, name: line.name, set: line.set || line.setCode || '', number: line.number, img: '',
+      game: GAMES.find((g) => norm(line.game).includes(norm(g))) || 'Pokémon', lang: line.lang || imp.dominantLang || 'FR', condition: 'NM', variant: 'normal', addedAt: Date.now() };
+  }
+  card.qty = line.qty || 1;
+  card.condition = line.cond || 'NM';
+  if (typeof line.buy === 'number') card.buyPrice = line.buy;
+  if (line.grading) card.grading = { co: line.grading.co, grade: line.grading.grade };
+  // dossiers gardés comme listes, sauf le dossier par défaut des applis (« Main », « Default »…)
+  if (imp.keepFolders && line.folder && !/^(main|default|defaut|collection|my collection|ma collection|principal|all|tout|inventory|inventaire)$/i.test(line.folder.trim())) card.tags = [cleanTag(line.folder)];
+  card.updatedAt = Date.now();
+  return card;
+}
+
+async function openImport(text, fileName = '') {
+  const { readImport } = await import('./importer.js');
+  const parsed = readImport(text);
+  if (!parsed.rows.length) { toast('Aucune carte trouvée dans ce fichier'); return; }
+  imp = { fileName, format: parsed.format, lines: parsed.rows.map((l, i) => ({ ...l, i, state: 'pending', rows: [], pick: 0 })),
+    tab: 'maybe', open: null, keepFolders: new Set(parsed.rows.map((l) => l.folder).filter(Boolean)).size > 1, addUnknown: false, done: false };
+  renderImport();
+  if (!$('#sheet').open) $('#sheet').showModal();
+  // les lignes par paquets, pour que l'écran reste fluide
+  for (let i = 0; i < imp.lines.length; i++) {
+    const l = imp.lines[i];
+    try { Object.assign(l, await matchImportLine(l)); } catch { l.state = 'unknown'; }
+    if (i % 25 === 24) { renderImport(); await new Promise((r) => setTimeout(r, 0)); }
+    if (!imp) return;
+  }
+  // 2e passage : les lignes sans langue, dans la langue Pokémon dominante du fichier
+  const votes = {};
+  for (const l of imp.lines) if (l.state === 'sure' && /^pokemon-(fr|en|jp)$/.test(l.rows[0]?.key)) votes[l.rows[0].key] = (votes[l.rows[0].key] ?? 0) + 1;
+  const dominant = Object.entries(votes).sort((a, b) => b[1] - a[1])[0]?.[0];
+  imp.dominantLang = dominant ? SOURCES[dominant].lang : null;
+  if (dominant) {
+    for (const l of imp.lines) {
+      if (l.lang || l.state === 'sure' || !/^pokemon/.test(importSources(l)[0])) continue;
+      try { const r = await matchImportLine(l, dominant); if (r.rows.length) Object.assign(l, r, { pick: 0 }); } catch {}
+    }
+  }
+  imp.done = true;
+  const n = (s) => imp.lines.filter((l) => l.state === s).length;
+  imp.tab = n('maybe') ? 'maybe' : n('unknown') ? 'unknown' : 'sure';
+  renderImport();
+}
+function importLineText(l) {
+  return `${l.qty > 1 ? `${l.qty} × ` : ''}${l.name || '—'}${l.number ? ` · ${l.number}` : ''}${l.set ? ` · ${l.set}` : ''}${l.lang ? ` · ${langLabel(l.lang)}` : ''}`;
+}
+function renderImport() {
+  if (!imp) return;
+  const by = (s) => imp.lines.filter((l) => l.state === s);
+  const left = by('pending').length;
+  const adding = imp.lines.filter((l) => ((l.state === 'sure' || l.state === 'maybe') && l.rows[l.pick]) || (l.state === 'unknown' && imp.addUnknown && l.name));
+  const cards = adding.reduce((a, l) => a + (l.qty || 1), 0);
+  const list = by(imp.tab).slice(0, 150);
+  const tab = (s, label) => `<button data-itab="${s}" class="${imp.tab === s ? 'on' : ''}">${label} <b>${by(s).length}</b></button>`;
+  $('#sheet-body').innerHTML = `<div class="sheet-inner import-sheet"><div class="grabber"></div>
+    <h2>Importer une collection</h2>
+    <p class="hint">${esc(imp.fileName || (imp.format === 'liste' ? 'Liste collée' : 'Fichier'))} · ${imp.lines.length} ligne${imp.lines.length > 1 ? 's' : ''}${left ? ` · recherche… encore ${left}` : ''}</p>
+    <div class="chips">${tab('sure', 'Reconnues')}${tab('maybe', 'À vérifier')}${tab('unknown', 'Introuvables')}${by('skip').length ? tab('skip', 'Ignorées') : ''}</div>
+    <ul class="imp-list">${list.map((l) => {
+      const r = l.rows[l.pick];
+      const open = imp.open === l.i;
+      return `<li class="imp-line ${l.state} ${open ? 'open' : ''}">
+        <button class="imp-head" data-iline="${l.i}">
+          ${r?.img && l.state !== 'unknown' && l.state !== 'skip' ? `<img src="${esc(r.img)}" alt="" loading="lazy">` : '<span class="imp-ph"></span>'}
+          <span class="imp-meta"><span class="imp-src">${esc(importLineText(l))}</span>
+            <span class="imp-to">${r && l.state !== 'unknown' && l.state !== 'skip' ? `→ ${esc(r.name)} · ${esc(SOURCES[r.key]?.label ?? '')} · ${esc(r.set)} ${esc(r.number)}` : l.state === 'unknown' ? (imp.addUnknown && l.name ? 'ajoutée à la main, sans cote' : 'pas trouvée dans les catalogues') : IMPORT_STATE[l.state]}</span></span>
+        </button>
+        ${open ? `<div class="imp-pick">
+          ${l.rows.length ? `<ul class="rows">${l.rows.map((c, j) => `<li data-ipick="${j}" class="${j === l.pick && l.state !== 'skip' && l.state !== 'unknown' ? 'on' : ''}">
+            ${c.img ? `<img class="thumb" src="${esc(c.img)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
+            <div class="meta"><div class="name">${esc(c.name)}</div><div class="sub">${esc(SOURCES[c.key]?.label ?? '')} · ${esc(c.set)} · ${esc(c.number)}</div></div>
+            <div class="amt">${rowPrice(c.key, c) ? eur(rowPrice(c.key, c)) : ''}</div></li>`).join('')}</ul>` : '<p class="hint">Aucune carte proche dans les catalogues.</p>'}
+          <div class="sheet-actions"><button class="btn ghost small" data-iact="skip">${l.state === 'skip' ? 'Reprendre' : 'Ignorer cette ligne'}</button></div>
+        </div>` : ''}
+      </li>`;
+    }).join('') || `<li class="empty">${left ? 'Recherche en cours…' : 'Rien ici.'}</li>`}</ul>
+    ${by(imp.tab).length > 150 ? `<p class="hint">Et ${by(imp.tab).length - 150} autres.</p>` : ''}
+    <label class="switch"><span>Ajouter les introuvables à la main (sans cote)</span><input type="checkbox" data-iopt="addUnknown" ${imp.addUnknown ? 'checked' : ''}></label>
+    ${imp.lines.some((l) => l.folder) ? `<label class="switch"><span>Garder les dossiers comme listes</span><input type="checkbox" data-iopt="keepFolders" ${imp.keepFolders ? 'checked' : ''}></label>` : ''}
+    <div class="sheet-actions">
+      <button class="btn ghost" data-iact="close">Annuler</button>
+      <button class="btn foil" data-iact="add" ${cards && !left ? '' : 'disabled'}>Ajouter ${cards || ''} carte${cards > 1 ? 's' : ''}</button>
+    </div></div>`;
+  const sheet = $('#sheet');
+  sheet.onchange = (e) => { const o = e.target.dataset.iopt; if (o) { imp[o] = e.target.checked; renderImport(); } };
+  sheet.onclick = async (e) => {
+    if (e.target === sheet) return;
+    const t = e.target.closest('[data-itab]');
+    if (t) { imp.tab = t.dataset.itab; imp.open = null; return renderImport(); }
+    const h = e.target.closest('[data-iline]');
+    if (h) { const i = Number(h.dataset.iline); imp.open = imp.open === i ? null : i; return renderImport(); }
+    const line = imp.open != null ? imp.lines[imp.open] : null;
+    const p = e.target.closest('[data-ipick]');
+    if (p && line) { line.pick = Number(p.dataset.ipick); line.state = 'sure'; imp.open = null; buzz(8); return renderImport(); }
+    const act = e.target.closest('[data-iact]')?.dataset.iact;
+    if (act === 'skip' && line) { line.state = line.state === 'skip' ? (line.rows.length ? 'maybe' : 'unknown') : 'skip'; imp.open = null; return renderImport(); }
+    if (act === 'close') { sheet.close(); imp = null; return; }
+    if (act === 'add') {
+      let added = 0, merged = 0;
+      for (const l of adding) {
+        const r = l.state === 'unknown' ? null : l.rows[l.pick];
+        const card = cardFromImport(l, r);
+        // même carte, même version, même état déjà dans le classeur : on ajoute à la quantité
+        const same = !card.grading && card.source !== 'manual' && collection.find((c) => !c.list && !isGraded(c) && c.source === card.source && String(c.refId) === String(card.refId) && c.variant === card.variant && c.condition === card.condition);
+        if (same) { same.qty = (same.qty || 1) + card.qty; same.updatedAt = Date.now(); if (card.tags) same.tags = [...new Set([...(same.tags ?? []), ...card.tags])]; merged++; }
+        else { recordCardPoint(card); collection.push(card); added++; }
+        if (card.tags) card.tags.forEach(rememberTag);
+      }
+      await persist(); await snapshot(); renderAll();
+      buzz(30);
+      toast(`${cards} carte${cards > 1 ? 's' : ''} importée${cards > 1 ? 's' : ''}${merged ? ` (${merged} ajoutée${merged > 1 ? 's' : ''} à des cartes déjà là)` : ''}`);
+      sheet.close(); imp = null;
+    }
+  };
+}
+// fenêtre d'entrée : un fichier, ou une liste à coller
+function openImportStart() {
+  $('#sheet-body').innerHTML = `<div class="sheet-inner"><div class="grabber"></div>
+    <h2>Importer une collection</h2>
+    <p class="hint">Un export d’une autre appli (Collectr, Dragon Shield, PokéCardex, Pokellector…), ton stock Cardmarket ou un tableur en .csv. Les colonnes sont reconnues toutes seules.</p>
+    <label class="btn foil wide">Choisir un fichier<input id="imp-file" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain,application/json" hidden></label>
+    <div class="or">ou colle une liste</div>
+    <textarea id="imp-text" rows="6" placeholder="2 Dracaufeu ex 125/197&#10;Pikachu 025/165&#10;1 OP05-119 Monkey D. Luffy" aria-label="Liste de cartes"></textarea>
+    <div class="sheet-actions"><button class="btn" data-iact="paste">Analyser la liste</button></div></div>`;
+  const sheet = $('#sheet');
+  sheet.onchange = null;
+  $('#imp-file').onchange = async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    if (/\.json$/i.test(f.name)) { sheet.close(); return importJson(f); }
+    openImport(await f.text(), f.name);
+  };
+  sheet.onclick = (e) => {
+    if (e.target === sheet) return sheet.close();
+    if (e.target.closest('[data-iact=paste]')) { const t = $('#imp-text').value; if (t.trim()) openImport(t, 'Liste collée'); }
+  };
+  if (!sheet.open) sheet.showModal();
+}
+
 async function importJson(file) {
   try {
     const data = JSON.parse(await file.text());
@@ -3608,7 +3835,14 @@ $('#alerts').onclick = async (e) => {
   openByUid(e);
 };
 renderAlertSettings();
-$('#import').onchange = (e) => e.target.files[0] && importJson(e.target.files[0]);
+$('#import').onchange = async (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  if (/\.json$/i.test(f.name) || f.type === 'application/json') return importJson(f);
+  openImport(await f.text(), f.name);
+};
+$('#import-open').onclick = openImportStart;
 $('#import-btn').addEventListener('click', (e) => {
   if (sync.user || $('#import-btn').dataset.asked) return;
   e.preventDefault();

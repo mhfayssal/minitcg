@@ -689,3 +689,19 @@ span.cover-pack { width: auto; height: 172px; max-width: 150px; border-radius: 6
 .top-item.owned .top-state { color: var(--up); font-weight: 600; }
 .top-price { font-weight: 700; white-space: nowrap; }
 #set-filter { gap: 6px; } #set-filter button { padding-left: 12px; padding-right: 12px; }
+
+/* ---------- Import d'une collection ---------- */
+.imp-ico { width: 44px; height: 44px; flex: none; border-radius: 12px; display: grid; place-items: center; background: var(--sleeve-2); color: var(--paper); }
+#imp-text { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; resize: vertical; }
+.import-sheet .chips b { font-weight: 700; margin-left: 2px; }
+.imp-list { list-style: none; margin: 8px 0 12px; padding: 0; display: grid; gap: 6px; max-height: 52vh; overflow-y: auto; }
+.imp-line { border-radius: 14px; background: var(--sleeve); border: 1px solid var(--line); }
+.imp-line.maybe { border-color: rgba(255, 216, 102, .35); }
+.imp-line.unknown { border-style: dashed; }
+.imp-head { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; font: inherit; color: inherit; text-align: left; background: none; border: 0; cursor: pointer; }
+.imp-head img, .imp-ph { width: 34px; aspect-ratio: 63/88; flex: none; border-radius: 3px; object-fit: cover; background: var(--sleeve-2); }
+.imp-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.imp-src { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.imp-to { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.imp-pick { padding: 0 10px 10px; }
+.import-sheet .switch { padding: 6px 0; font-size: 14px; }

@@ -104,6 +104,7 @@
       <input id="scan-input" type="file" accept="image/*" capture="environment" hidden>
       <button type="button" id="page-open" class="page-cta"><span class="page-ico" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span><strong>Scanner une page de classeur</strong><small>Toutes les cartes de la page en une photo</small></span></button>
       <input id="page-input" type="file" accept="image/*" capture="environment" hidden>
+      <button type="button" id="import-open" class="page-cta"><span class="imp-ico" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12M7 10l5 5 5-5M4 19h16"/></svg></span><span><strong>Importer une collection</strong><small>Depuis Collectr, Dragon Shield, Cardmarket, un tableur ou une liste</small></span></button>
       <button type="button" class="ev-cta" data-ev="1"><span><strong>Quels boosters valent le coup ?</strong><small>Rentabilité des extensions Pokémon, d’après les cotes du jour</small></span><span aria-hidden="true">›</span></button>
       <div class="or">ou cherche-la</div>
       <div class="chips" id="sources" role="radiogroup" aria-label="Où chercher"></div>
@@ -183,7 +184,7 @@
         <p class="hint">Un tableau pour Excel ou Google Sheets, ou un fichier de secours à réimporter, en plus du compte.</p>
         <div class="tools">
           <button id="export" class="btn ghost">Exporter</button>
-          <label class="btn ghost" id="import-btn">Importer<input id="import" type="file" accept="application/json" hidden></label>
+          <label class="btn ghost" id="import-btn">Importer<input id="import" type="file" accept=".json,.csv,.tsv,.txt,application/json,text/csv,text/plain" hidden></label>
         </div>
       </div>
       <div class="panel">
