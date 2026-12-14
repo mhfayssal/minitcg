@@ -674,7 +674,8 @@ span.cover-pack { width: auto; height: 172px; max-width: 150px; border-radius: 6
 /* ---------- Top 10 d'une collection ---------- */
 .top-sum { margin: 2px 2px 10px; }
 .top-sum b { color: var(--paper); }
-.top-list { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 8px; }
+.top-list { list-style: none; margin: 0 0 14px; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.top-list li { min-width: 0; }
 .top-item { width: 100%; display: flex; align-items: center; gap: 12px; padding: 8px 12px 8px 8px; font: inherit; color: inherit; text-align: left; cursor: pointer;
   background: var(--sleeve); border: 1px solid var(--line); border-radius: 16px; }
 .top-item.owned { border-color: color-mix(in srgb, var(--t, #b9a2ff) 45%, transparent); }
@@ -687,7 +688,7 @@ span.cover-pack { width: auto; height: 172px; max-width: 150px; border-radius: 6
 .top-sub { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .top-state { font-size: 12px; color: var(--muted); }
 .top-item.owned .top-state { color: var(--up); font-weight: 600; }
-.top-price { font-weight: 700; white-space: nowrap; }
+.top-price { flex: none; font-weight: 700; white-space: nowrap; }
 #set-filter { gap: 6px; } #set-filter button { padding-left: 12px; padding-right: 12px; }
 
 /* ---------- Import d'une collection ---------- */
