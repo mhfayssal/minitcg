@@ -30,7 +30,9 @@ jobs:
       - name: Cache des empreintes visuelles
         uses: actions/cache@v4
         with:
-          path: scripts/.hash-cache.json
+          path: |
+            scripts/.hash-cache.json
+            scripts/.cover-cache.json
           key: hash-cache-${{ github.run_id }}
           restore-keys: hash-cache-
       - name: Récupérer les catalogues et les prix

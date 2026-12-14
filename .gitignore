@@ -2,3 +2,4 @@ public/data/
 node_modules/
 scripts/.hash-cache.json
 node_modules/
+scripts/.cover-cache.json
