@@ -711,7 +711,7 @@ function coverOf(covers, x) {
   const [c1, c2, c3] = cv.c ?? [];
   const style = c1 ? `--c1:${c1};--c2:${c2 ?? c1};--c3:${c3 ?? c2 ?? c1}` : '';
   if (cv.logo) return { kind: 'logo', logo: `${cv.logo}.webp`, symbol: cv.symbol ? `${cv.symbol}.webp` : '', style, top };
-  if (cv.pack) return { kind: 'pack', pack: tcgImg(cv.pack), packBig: tcgBig(cv.pack), style, top };
+  if (cv.pack) return { kind: 'pack', pack: tcgImg(cv.pack), packBig: tcgBig(cv.pack), box: cv.box ?? null, style, top };
   return { kind: 'cards', style, top };
 }
 const setCode = (x) => {
@@ -721,9 +721,17 @@ const setCode = (x) => {
   const m = String(x.name).match(/^([A-Z]{1,5}[-\d.]*[A-Z]?\d*[a-z]?)\s*[:\s]/);
   return m ? m[1] : '';
 };
+// photo de produit TCGplayer (fond blanc) : on n'affiche que le cadre du paquet, mesuré au build
+function packHTML(src, box, cls, fallback = '') {
+  const onerr = fallback ? ` onerror="this.onerror=null;this.src='${esc(fallback)}'"` : '';
+  if (!box) return `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy"${onerr}>`;
+  const [x, y, w, h, ar] = box;
+  const f = (n) => n.toFixed(2);
+  return `<span class="crop ${cls}" style="aspect-ratio:${ar}"><img src="${esc(src)}" alt="" loading="lazy" style="width:${f(100 / w)}%;height:${f(100 / h)}%;left:${f((-x / w) * 100)}%;top:${f((-y / h) * 100)}%"${onerr}></span>`;
+}
 function coverThumb(cv, x) {
   if (cv.kind === 'logo') return `<span class="cover-thumb" style="${cv.style}"><img src="${esc(cv.logo)}" alt="" loading="lazy" onerror="this.remove()"></span>`;
-  if (cv.kind === 'pack') return `<span class="cover-thumb pack" style="${cv.style}"><img class="blur" src="${esc(cv.pack)}" alt="" loading="lazy"><img src="${esc(cv.pack)}" alt="" loading="lazy"></span>`;
+  if (cv.kind === 'pack') return `<span class="cover-thumb pack" style="${cv.style}">${cv.box ? '' : `<img class="blur" src="${esc(cv.pack)}" alt="" loading="lazy">`}${packHTML(cv.pack, cv.box, 'pack-img')}</span>`;
   const code = setCode(x);
   return `<span class="cover-thumb cards" style="${cv.style}">${cv.top.map((c) => `<img src="${esc(c.img)}" alt="" loading="lazy">`).join('')}${!cv.top.length && code ? `<b>${esc(code)}</b>` : ''}</span>`;
 }
@@ -781,6 +789,8 @@ function renderSetDetail(set, cv = { kind: 'cards', style: '', top: [] }) {
   const missing = rows ? rows.filter((r) => !ownedBy.has(r[0])).length : 0;
   if (rows && setUI.filter === 'owned') rows = rows.filter((r) => ownedBy.has(r[0]));
   if (rows && setUI.filter === 'missing') rows = rows.filter((r) => !ownedBy.has(r[0]));
+  // les 10 cartes les plus chères de l'extension (la cote suit la rareté : secrètes, illustrations spéciales…)
+  if (rows && setUI.filter === 'top') rows = rows.filter((r) => rowPrice(set.source, r) > 0).sort((a, b) => rowPrice(set.source, b) - rowPrice(set.source, a)).slice(0, 10);
   const done = set.total && set.have >= set.total;
   const pocketOwned = (c) => `<button class="pocket" data-uid="${c.uid}" aria-label="${esc(c.name)}">
       ${cardEl(c, { holo: unitEur(c) >= HOLO_FROM })}${c.qty > 1 ? `<span class="qty">×${c.qty}</span>` : ''}${unitEur(c) ? `<span class="tag">${eur(lineEur(c))}</span>` : ''}</button>`;
@@ -800,9 +810,10 @@ function renderSetDetail(set, cv = { kind: 'cards', style: '', top: [] }) {
     ? `<img class="cover-logo" src="${esc(cv.logo)}" alt="${esc(set.name)}" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><b class="cover-code" hidden>${esc(code || set.name)}</b>
        <span class="cover-sub">${cv.symbol ? `<img class="cover-symbol" src="${esc(cv.symbol)}" alt="" onerror="this.remove()">` : ''}${esc(SOURCES[set.source]?.label ?? set.game)}</span>`
     : cv.kind === 'pack'
-      ? `<div class="cover-row"><img class="cover-pack" src="${esc(cv.packBig)}" alt="" onerror="this.onerror=null;this.src='${esc(cv.pack)}'"><span class="cover-side">${code ? `<b class="cover-code">${esc(code)}</b>` : ''}<span class="cover-sub">${esc(SOURCES[set.source]?.label ?? set.game)}</span></span></div>`
+      ? `<div class="cover-row">${packHTML(cv.packBig, cv.box, 'cover-pack', cv.pack)}<span class="cover-side">${code ? `<b class="cover-code">${esc(code)}</b>` : ''}<span class="cover-sub">${esc(SOURCES[set.source]?.label ?? set.game)}</span></span></div>`
       : `<div class="cover-row"><span class="cover-fan">${cv.top.map((c) => `<img src="${esc(c.img)}" alt="">`).join('')}</span><span class="cover-side">${code ? `<b class="cover-code">${esc(code)}</b>` : ''}<span class="cover-sub">${esc(SOURCES[set.source]?.label ?? set.game)}</span></span></div>`;
-  const blurSrc = cv.kind === 'pack' ? cv.pack : cv.kind === 'cards' ? cv.top[0]?.img : '';
+  // le flou d'une photo sur fond blanc donnerait un voile gris : seulement sans fond blanc détecté
+  const blurSrc = cv.kind === 'pack' ? (cv.box ? '' : cv.pack) : cv.kind === 'cards' ? cv.top[0]?.img : '';
   // Pokémon : les numéros au-delà du total officiel (201/165) sont les secrètes
   let sections = null;
   if (rows && setUI.filter === 'all') {
@@ -819,7 +830,24 @@ function renderSetDetail(set, cv = { kind: 'cards', style: '', top: [] }) {
       ${cardEl({ name: r[1], img: row.img })}<span class="num">${esc(String(r[3]).split('/')[0])}</span>
       ${wished.has(r[0]) ? '<span class="wishmark">wishlist</span>' : '<span class="plus">+</span>'}${rowPrice(set.source, r) ? `<span class="tag">${eur(rowPrice(set.source, r))}</span>` : ''}</button>`;
   }).join('');
-  const body = sections
+  const topList = () => {
+    const have = rows.filter((r) => ownedBy.has(r[0]));
+    const total = rows.reduce((a, r) => a + rowPrice(set.source, r), 0);
+    const lack = rows.filter((r) => !ownedBy.has(r[0])).reduce((a, r) => a + rowPrice(set.source, r), 0);
+    return `<p class="hint top-sum">Tu en as <b>${have.length} sur ${rows.length}</b>${lack ? ` · il t’en manque pour ${eur(lack)}` : ' · tu les as toutes'} · ensemble ${eur(total)}</p>
+      <ol class="top-list">${rows.map((r, i) => {
+        const c = ownedBy.get(r[0]);
+        const img = c?.img || rowFromIndex(set.source, r).img;
+        const rar = r[4] || '';
+        return `<li><button class="top-item ${c ? 'owned' : ''}" ${c ? `data-uid="${c.uid}"` : `data-row="${i}"`} aria-label="${esc(r[1])}, ${c ? 'possédée' : 'manquante'}">
+          <span class="top-rank">${i + 1}</span>
+          ${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : '<span class="top-noimg"></span>'}
+          <span class="top-meta"><span class="top-name">${esc(r[1])}</span><span class="top-sub">${esc(String(r[3]))}${rar ? ` · ${esc(rar)}` : ''}</span>
+            <span class="top-state">${c ? '✓ dans ton classeur' : wished.has(r[0]) ? 'dans ta wishlist' : 'manquante'}</span></span>
+          <span class="top-price">${eur(rowPrice(set.source, r))}</span></button></li>`;
+      }).join('')}</ol>`;
+  };
+  const body = setUI.filter === 'top' && rows ? (rows.length ? topList() : '<p class="empty">Pas de cote pour les cartes de cette extension.</p>') : sections
     ? sections.map(([title, list]) => `<div class="sec-head"><span>${title}</span><span>${list.filter((r) => ownedBy.has(r[0])).length} / ${list.length}</span></div>
         <div class="binder-page"><div class="pockets">${pocketsOf(list)}</div></div>`).join('')
     : `<div class="binder-page"><div class="pockets">${grid || '<p class="empty">Rien à afficher.</p>'}</div></div>`;
@@ -843,7 +871,8 @@ function renderSetDetail(set, cv = { kind: 'cards', style: '', top: [] }) {
     ${set.catalog ? `<div class="chips" id="set-filter">
       <button data-f="all" class="${setUI.filter === 'all' ? 'on' : ''}">Toutes</button>
       <button data-f="owned" class="${setUI.filter === 'owned' ? 'on' : ''}">Possédées</button>
-      <button data-f="missing" class="${setUI.filter === 'missing' ? 'on' : ''}">Manquantes</button></div>` : '<p class="hint">Pas de liste officielle pour cette extension : seules tes cartes sont affichées.</p>'}
+      <button data-f="missing" class="${setUI.filter === 'missing' ? 'on' : ''}">Manquantes</button>
+      <button data-f="top" class="${setUI.filter === 'top' ? 'on' : ''}">Top 10</button></div>` : '<p class="hint">Pas de liste officielle pour cette extension : seules tes cartes sont affichées.</p>'}
     ${body}`;
   binder._setRows = rows;
   binder._set = set;
