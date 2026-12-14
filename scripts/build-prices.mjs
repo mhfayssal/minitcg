@@ -11,6 +11,8 @@ const OUT = new URL('../public/data/', import.meta.url);
 const BASE = 'https://tcgcsv.com/tcgplayer';
 const UA = 'tcg-collection-perso/1.0 (+github pages)';
 const DELAY_MS = 250; // politesse envers tcgcsv
+// Dates de sortie des extensions (onglet « Sorties ») : remplies pendant le build
+const SORTIES = [];
 
 // Les catégories sont retrouvées par nom : pas besoin de connaître les IDs à l'avance.
 export const GAMES = [
@@ -555,6 +557,7 @@ async function main() {
       continue;
     }
     const { results: groups } = await getJson(`${BASE}/${cat.categoryId}/groups`);
+    for (const g of groups) SORTIES.push({ g: game.key, n: g.name, d: (g.publishedOn ?? '').slice(0, 10), s: 'tcgplayer' });
     const productsByGroup = new Map();
     const pricesByGroup = new Map();
     for (const g of groups) {
@@ -644,7 +647,23 @@ async function main() {
   if (ev || otherEv.length) await writeFile(new URL('ev.json', OUT), JSON.stringify({ updated: meta.cardmarketUpdated ?? meta.updated, sets: [...(ev ?? []), ...otherEv] }));
   meta.games.sealed = { label: 'Scellé', cards: sealedRows.length };
   console.log(`✔ Scellé : ${sealedRows.length} produits au total`);
+  await writeSorties();
   await writeFile(new URL('meta.json', OUT), JSON.stringify(meta, null, 2));
+}
+
+// Calendrier : extensions déjà sorties depuis 45 jours et extensions à venir (TCGplayer + TCGdex FR/EN)
+async function writeSorties() {
+  const today = new Date().toISOString().slice(0, 10);
+  const from = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10);
+  const tcgdex = [...(cmInfo?.sets?.values?.() ?? [])]
+    .filter((x) => x.release && x.release >= from)
+    .map((x) => ({ g: 'pokemon', n: x.en || x.fr, fr: x.fr || '', d: x.release, s: 'tcgdex' }));
+  const items = [...SORTIES, ...tcgdex]
+    .filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x.d) && x.d >= from)
+    .sort((a, b) => a.d.localeCompare(b.d) || a.n.localeCompare(b.n))
+    .slice(0, 120);
+  await writeFile(new URL('sorties.json', OUT), JSON.stringify({ updated: new Date().toISOString(), today, items }));
+  console.log(`✔ Sorties : ${items.length} extensions`);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
