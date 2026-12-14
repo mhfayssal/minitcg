@@ -4,6 +4,8 @@ import { buildIndex, searchIndex, isSure, MAYBE_D } from './phash.js';
 import { createSync, publicCard } from './sync.js';
 import * as social from './social.js';
 import { makeDex, GEN_LABELS } from './dex.js';
+import './alerts.js';
+const { computeAlerts, alertText } = globalThis.ClasseurAlerts;
 
 // ---------- Stockage ----------
 const dbp = new Promise((res, rej) => {
@@ -288,6 +290,35 @@ function periodPoints() {
   return before ? [before, ...inRange] : inRange;
 }
 
+// ---------- Alertes de prix ----------
+const alertOpts = () => ({ ...globalThis.ClasseurAlerts.DEFAULTS, ...(prefs.alerts ?? {}) });
+let alertsDismissed = new Set((await load('alertsDismissed')) ?? []);
+function currentAlerts() {
+  const o = alertOpts();
+  if (!o.wish && !o.moves) return [];
+  return computeAlerts(collection, unitEur, o).filter((a) => !alertsDismissed.has(a.key));
+}
+async function renderAlerts() {
+  const box = $('#alerts');
+  const list = currentAlerts();
+  box.classList.toggle('hidden', !list.length);
+  if (!list.length) return;
+  box.innerHTML = `<h2>Alertes de prix</h2><ul class="rows">${list.slice(0, 6).map((a) => {
+    const c = collection.find((x) => x.uid === a.uid);
+    return `<li data-uid="${a.uid}">
+      ${c?.img ? `<img class="thumb" src="${esc(c.img)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
+      <div class="meta"><div class="name">${esc(a.name)}</div><div class="sub">${a.kind === 'target' ? `Objectif ${eur(a.target)}` : `${eur(a.from)} il y a 7 j`}</div></div>
+      <div class="amt">${eur(a.price)}<small class="${a.kind === 'down' ? 'down' : 'up'}">${a.kind === 'target' ? 'atteint' : pct(a.rel)}</small></div>
+      <button class="icon-btn alert-x" data-dismiss="${esc(a.key)}" aria-label="Masquer cette alerte">✕</button>
+    </li>`;
+  }).join('')}</ul>${list.length > 6 ? `<p class="hint">Et ${list.length - 6} autres.</p>` : ''}`;
+  // vues dans l'appli : pas de notification pour celles-ci
+  const seen = new Set((await load('alertsSeen')) ?? []);
+  const before = seen.size;
+  list.forEach((a) => seen.add(a.key));
+  if (seen.size !== before) save('alertsSeen', [...seen].slice(-500));
+}
+
 // ---------- Accueil ----------
 function renderHome() {
   const mine = owned();
@@ -324,6 +355,8 @@ function renderHome() {
     $('#sold-fact').innerHTML = `<span>${sales.n} vente${sales.n > 1 ? 's' : ''} · ${eur(sales.net)} encaissés</span>
       ${sales.known ? `<b class="${sales.profit >= 0 ? 'up' : 'down'}">${eur(sales.profit, true)} réalisés</b>` : ''}`;
   }
+
+  renderAlerts();
 
   const byGame = GAMES.map((g) => ({ g, v: mine.filter((c) => (c.game || 'Autre') === g).reduce((s, c) => s + lineEur(c), 0), n: mine.filter((c) => (c.game || 'Autre') === g).length }))
     .filter((x) => x.n);
@@ -1964,6 +1997,56 @@ function closeScanner() {
   if ($('#scanner').open) $('#scanner').close();
 }
 
+// ---------- Réglages des alertes ----------
+async function bgSyncState() {
+  if (!('serviceWorker' in navigator) || !('Notification' in window)) return 'none';
+  const reg = await navigator.serviceWorker.ready.catch(() => null);
+  if (!reg || !('periodicSync' in reg)) return 'none';
+  if (Notification.permission === 'denied') return 'denied';
+  if (!alertOpts().notify || Notification.permission !== 'granted') return 'off';
+  const tags = await reg.periodicSync.getTags().catch(() => []);
+  return tags.includes('price-alerts') ? 'on' : 'blocked';
+}
+async function renderAlertSettings() {
+  const o = alertOpts();
+  const st = await bgSyncState();
+  const msg = {
+    none: 'Ce navigateur ne vérifie pas en arrière-plan (iPhone notamment) : les alertes s’affichent sur l’accueil quand tu ouvres l’appli.',
+    denied: 'Les notifications sont bloquées pour Classeur dans les réglages du téléphone. Les alertes restent visibles sur l’accueil.',
+    off: 'Les alertes s’affichent sur l’accueil. Tu peux aussi être prévenu sans ouvrir l’appli.',
+    on: 'Activées : une vérification par jour, après la mise à jour des cotes du soir.',
+    blocked: 'Chrome n’autorise la vérification en arrière-plan que pour l’appli installée et utilisée régulièrement. Installe-la sur l’écran d’accueil ; en attendant, les alertes s’affichent à l’ouverture.',
+  }[st];
+  $('#alerts-settings').innerHTML = `
+    <label class="switch"><span><strong>Objectif de wishlist atteint</strong><br><span class="hint">Quand une carte passe sous le prix que tu as fixé</span></span>
+      <input type="checkbox" data-al="wish" ${o.wish ? 'checked' : ''}></label>
+    <label class="switch"><span><strong>Carte qui bouge</strong><br><span class="hint">Hausse ou baisse sur 7 jours, d’au moins 2 €</span></span>
+      <input type="checkbox" data-al="moves" ${o.moves ? 'checked' : ''}></label>
+    <div class="chips ${o.moves ? '' : 'hidden'}" id="al-threshold">${[10, 20, 30, 50].map((t) => `<button type="button" data-th="${t}" class="${o.threshold === t ? 'on' : ''}">${t} %</button>`).join('')}</div>
+    ${st !== 'none' ? `<label class="switch"><span><strong>Me prévenir sans ouvrir l’appli</strong><br><span class="hint">Notification sur ce téléphone</span></span>
+      <input type="checkbox" data-al="notify" ${o.notify && st !== 'denied' ? 'checked' : ''} ${st === 'denied' ? 'disabled' : ''}></label>` : ''}
+    <p class="hint small">${msg}</p>`;
+}
+async function setAlertOpt(k, v) {
+  prefs.alerts = { ...alertOpts(), [k]: v };
+  if (k === 'notify' && v) {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { prefs.alerts.notify = false; toast('Notifications refusées'); }
+    else {
+      const reg = await navigator.serviceWorker.ready;
+      try { await reg.periodicSync.register('price-alerts', { minInterval: 12 * 3600e3 }); } catch {}
+      toast('Alertes activées');
+    }
+  }
+  if (k === 'notify' && !v) {
+    const reg = await navigator.serviceWorker.ready.catch(() => null);
+    await reg?.periodicSync?.unregister('price-alerts').catch(() => {});
+  }
+  savePrefs();
+  renderAlertSettings();
+  renderAlerts();
+}
+
 // ---------- Export / import ----------
 async function deliverFile(blob, name) {
   const file = new File([blob], name, { type: blob.type });
@@ -2969,6 +3052,14 @@ $('#scan-input').onchange = (e) => {
 };
 $('#refresh').onclick = () => refreshPrices();
 $('#export').onclick = openExportSheet;
+$('#alerts-settings').onchange = (e) => { const k = e.target.dataset.al; if (k) setAlertOpt(k, e.target.checked); };
+$('#alerts-settings').onclick = (e) => { const t = e.target.closest('[data-th]'); if (t) setAlertOpt('threshold', Number(t.dataset.th)); };
+$('#alerts').onclick = async (e) => {
+  const x = e.target.closest('[data-dismiss]');
+  if (x) { alertsDismissed.add(x.dataset.dismiss); await save('alertsDismissed', [...alertsDismissed].slice(-500)); return renderAlerts(); }
+  openByUid(e);
+};
+renderAlertSettings();
 $('#import').onchange = (e) => e.target.files[0] && importJson(e.target.files[0]);
 $('#import-btn').addEventListener('click', (e) => {
   if (sync.user || $('#import-btn').dataset.asked) return;
@@ -3163,6 +3254,8 @@ $('#install-banner-close').onclick = () => { localStorage.setItem('classeur-inst
 bindFan();
 renderSources();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+// les alertes en arrière-plan : on renouvelle l'inscription à chaque ouverture
+if (alertOpts().notify && window.Notification?.permission === 'granted') navigator.serviceWorker?.ready.then((r) => r.periodicSync?.register('price-alerts', { minInterval: 12 * 3600e3 })).catch(() => {});
 if (navigator.storage?.persist) navigator.storage.persist();
 
 renderAll();
