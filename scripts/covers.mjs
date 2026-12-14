@@ -78,7 +78,7 @@ export async function buildCovers(entries, { cacheFile, outFile, concurrency = 8
     while (work.length) {
       const e = work.shift();
       const url = e.logo ? `${e.logo}.png` : e.packUrl;
-      const rec = { ...(e.logo ? { logo: e.logo } : {}), ...(e.symbol ? { symbol: e.symbol } : {}), ...(e.pack ? { pack: e.pack } : {}) };
+      const rec = { ...(e.logo ? { logo: e.logo } : {}), ...(e.symbol ? { symbol: e.symbol } : {}), ...(e.pack ? { pack: e.pack } : {}), ...(e.from ? { from: e.from } : {}) };
       if (!url) continue;
       let c = cache[CACHE_V + url];
       if (c === undefined) {

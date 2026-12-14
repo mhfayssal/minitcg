@@ -96,6 +96,8 @@ const TCGDEX = 'https://api.tcgdex.net/v2';
 // couvertures des extensions, remplies au fil du build puis analysées à la fin (scripts/covers.mjs)
 const coverEntries = [];
 const cnSetList = [];
+// extension CN → extensions JP de ses cartes (via les identifiants TCGplayer de TCGdex), pour reprendre la couverture JP
+const cnJpVotes = new Map();
 export const baseName = (n) => String(n ?? '').replace(/\s*[-–(\[].*$/, '').trim().toLowerCase();
 
 // Format compact identique aux index TCGplayer : [id, nom, set, numéro, rareté, prix, autres noms, image]
@@ -354,6 +356,7 @@ export async function buildChineseCatalog(jpByProduct, usdToEur, dir = tcgdexDir
       const cmId = Number(src.match(/cardmarket:\s*(\d+)/)?.[1] ?? 0) || null;
       const g = cmId ? cmGuide?.get(cmId) : null;
       const jp = tp ? jpByProduct.get(tp) : null;
+      if (jp) { const v = cnJpVotes.get(set.name) ?? new Map(); v.set(jp[2], (v.get(jp[2]) ?? 0) + 1); cnJpVotes.set(set.name, v); }
       const usd = jp ? jp[5]?.Normal ?? jp[5]?.Holofoil ?? Object.values(jp[5] ?? {})[0] : null;
       const eur = g?.trend || g?.avg || (usd ? usd * usdToEur : 0);
       const number = set.official ? `${local.padStart(3, '0')}/${String(set.official).padStart(3, '0')}` : `${local}/${set.id}`;
@@ -622,7 +625,16 @@ async function main() {
       const st = logos.get(id);
       if (st) { coverEntries.push({ key: `pokemon-cn|${name}`, logo: st.logo, symbol: st.symbol }); n++; }
     }
-    console.log(`  CN : ${n} logos TCGdex sur ${cnSetList.length} extensions`);
+    // pas de logo : la couverture du booster japonais dont viennent la plupart de ses cartes
+    const jpCovers = new Map(coverEntries.filter((e) => e.key.startsWith('pokemon-jp|')).map((e) => [e.key.slice('pokemon-jp|'.length), e]));
+    let m = 0;
+    for (const { name } of cnSetList) {
+      if (coverEntries.some((e) => e.key === `pokemon-cn|${name}`)) continue;
+      const votes = [...(cnJpVotes.get(name) ?? [])].sort((a, b) => b[1] - a[1]);
+      const jp = votes[0] && jpCovers.get(votes[0][0]);
+      if (jp) { coverEntries.push({ key: `pokemon-cn|${name}`, pack: jp.pack, packUrl: jp.packUrl, from: votes[0][0] }); m++; }
+    }
+    console.log(`  CN : ${n} logos TCGdex, ${m} couvertures reprises de l'extension japonaise, sur ${cnSetList.length} extensions`);
   } catch (e) { console.warn(`⚠ Logos TCGdex zh-tw indisponibles : ${e.message}`); }
   try {
     await buildCovers(coverEntries, { cacheFile: new URL('./.cover-cache.json', import.meta.url), outFile: new URL('covers.json', OUT) });
