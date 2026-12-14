@@ -37,11 +37,16 @@ const SOURCES = {
   'dbs-masters': { label: 'DB Masters', game: 'Dragon Ball', lang: 'EN', kind: 'index' },
   'one-piece': { label: 'One Piece', game: 'One Piece', lang: 'EN', kind: 'index' },
   'pokemon-cn': { label: 'Pokémon CN', game: 'Pokémon', lang: 'CN', kind: 'index' },
+  // chinois simplifié (Chine continentale) : extensions connues, cartes rarement ; cote d'après une carte équivalente
+  'pokemon-cs': { label: 'Pokémon CN simplifié', game: 'Pokémon', lang: 'CNS', kind: 'cs' },
   sealed: { label: 'Scellé', game: 'Pokémon', lang: 'FR', kind: 'index', sealed: true },
 };
 const GAMES = ['Pokémon', 'Gundam', 'Dragon Ball', 'One Piece', 'Autre'];
 const GAME_COLOR = { 'Pokémon': 'var(--g-pokemon)', Gundam: 'var(--g-gundam)', 'Dragon Ball': 'var(--g-db)', 'One Piece': 'var(--g-op)', Autre: 'var(--g-autre)' };
-const LANGS = ['FR', 'JP', 'CN', 'EN', 'KR', 'Autre'];
+const LANGS = ['FR', 'JP', 'CN', 'CNS', 'EN', 'KR', 'Autre'];
+const LANG_LABEL = { CN: 'CN', CNS: 'CN simplifié' };
+const langLabel = (l) => LANG_LABEL[l] ?? l ?? '';
+const optsLang = (sel) => LANGS.map((v) => `<option value="${v}" ${v === sel ? 'selected' : ''}>${esc(langLabel(v))}</option>`).join('');
 const CONDITIONS = ['NM', 'EX', 'GD', 'LP', 'PL'];
 // ---------- Cartes gradées ----------
 const GRADERS = ['PSA', 'CGC', 'BGS', 'PCA', 'Collect Aura', 'SGC', 'ACE', 'TAG', 'AGS', 'Autre'];
@@ -203,6 +208,15 @@ async function refreshPrices({ silent = false } = {}) {
         if (typeof v === 'number') { c.price = { value: v, currency: idxCurrency(key), at: Date.now() }; ok++; } else ko++;
       }
     } catch (e) { ko += items.length; status.textContent = e.message; }
+  }
+  // chinois simplifié : cote de la carte équivalente choisie (même illustration)
+  for (const c of collection.filter((x) => x.est?.key)) {
+    try {
+      const idx = await loadIndex(c.est.key);
+      const pm = catalogOf(idx)?.byRef.get(c.est.refId)?.[5];
+      const v = pm && (pm[c.est.variant] ?? pm.normal ?? pm.Normal ?? Object.values(pm)[0]);
+      if (typeof v === 'number') { c.price = { value: v, currency: idxCurrency(c.est.key), at: Date.now(), est: true }; ok++; } else ko++;
+    } catch { ko++; }
   }
   let dex = collection.filter((c) => SOURCES[c.source]?.kind === 'tcgdex');
   for (const key of ['pokemon-fr', 'pokemon-en']) {
@@ -550,7 +564,7 @@ function renderBinder() {
       <li data-uid="${c.uid}" class="${selection.uids.has(c.uid) ? 'selected' : ''}">
         ${c.img ? `<img class="thumb" src="${esc(c.img)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
         <div class="meta"><div class="name">${esc(c.name)}${c.qty > 1 ? ` <span class="hint">×${c.qty}</span>` : ''}${(c.tags ?? []).map((t) => ` <span class="tag-pill">${esc(t)}</span>`).join('')}</div>
-        <div class="sub">${esc(c.set)} ${esc(c.number ?? '')} · ${esc(c.lang)} · ${isGraded(c) ? `<b class="grade-chip">${esc(gradeText(c))}</b>` : esc(c.condition)}</div></div>
+        <div class="sub">${esc(c.set)} ${esc(c.number ?? '')} · ${esc(langLabel(c.lang))} · ${isGraded(c) ? `<b class="grade-chip">${esc(gradeText(c))}</b>` : esc(c.condition)}</div></div>
         <div class="amt">${unitEur(c) ? eur(lineEur(c)) : '—'}${gainOf(c) != null ? `<small class="${gainOf(c) >= 0 ? 'up' : 'down'}">${eur(gainOf(c), true)}</small>` : ''}</div>
       </li>`).join('')}</ul></div>`;
     return;
@@ -610,7 +624,8 @@ async function buildSets() {
     const total = g.catalog?.length ?? null;
     const value = g.cards.reduce((sum, c) => sum + lineEur(c), 0);
     const missingValue = g.catalog ? g.catalog.filter((r) => !ownedRefs.has(r[0])).reduce((sum, r) => sum + rowPrice(g.source, r), 0) : 0;
-    return { ...g, have, total, pct: total ? have / total : null, value, missingValue, last: Math.max(...g.cards.map((c) => c.addedAt || 0)) };
+    const official = g.source === 'pokemon-cs' ? csSetOf(g.name)?.[2] ?? null : null;
+    return { ...g, have, total, official, pct: total ? have / total : null, value, missingValue, last: Math.max(...g.cards.map((c) => c.addedAt || 0)) };
   });
 }
 
@@ -652,7 +667,7 @@ async function renderSets() {
     return `<button class="set-row" data-set="${esc(x.key)}">
       <span class="thumbs">${top.map((c) => (c.img ? `<img src="${esc(c.img)}" alt="" loading="lazy">` : '<span></span>')).join('')}</span>
       <span class="meta"><span class="name">${esc(x.name)}</span>
-        <span class="sub">${esc(SOURCES[x.source]?.label ?? x.game)}${x.total ? ` · ${x.have} / ${x.total}` : ` · ${x.have} carte${x.have > 1 ? 's' : ''}`}</span>
+        <span class="sub">${esc(SOURCES[x.source]?.label ?? x.game)}${x.total ? ` · ${x.have} / ${x.total}` : ` · ${x.have} carte${x.have > 1 ? 's' : ''}${x.official ? ` sur ${x.official}` : ''}`}</span>
         ${x.total ? `<span class="progress ${done ? 'done' : ''}"><i style="width:${Math.max(2, Math.round(x.pct * 100))}%"></i></span>` : ''}</span>
       <span class="amt">${eur(x.value)}${x.total ? `<small>${done ? 'complète' : `${Math.round(x.pct * 100)} %`}</small>` : ''}</span>
     </button>`;
@@ -1136,7 +1151,7 @@ async function renderBinderForm() {
         <button type="button" class="tpl ${d.kind === k ? 'on' : ''}" data-kind="${k}" aria-pressed="${d.kind === k}">
           <span class="tpl-ico tpl-${k}" aria-hidden="true"></span><span><strong>${esc(t.label)}</strong><small>${esc(t.desc)}</small></span></button>`).join('')}</div>` : ''}
       ${d.kind === 'dex' ? `<label class="lbl">Génération</label><div class="chips wrap">${chips('gen', [[0, 'Toutes'], ...GEN_LABELS.map((g, i) => [i + 1, `${i + 1} · ${g}`])], d.gen)}</div>` : ''}
-      ${d.kind === 'dex' || d.kind === 'legend' ? `<label class="lbl">Cartes à ranger</label><div class="chips wrap">${chips('lang', [['all', 'Toutes langues'], ['FR', 'FR'], ['EN', 'EN'], ['JP', 'JP'], ['CN', 'CN']], d.lang)}</div>
+      ${d.kind === 'dex' || d.kind === 'legend' ? `<label class="lbl">Cartes à ranger</label><div class="chips wrap">${chips('lang', [['all', 'Toutes langues'], ['FR', 'FR'], ['EN', 'EN'], ['JP', 'JP'], ['CN', 'CN'], ['CNS', 'CN simplifié']], d.lang)}</div>
         <p class="hint small">Dans chaque pochette, ta carte la plus chère de ce Pokémon. Tu peux en choisir une autre ensuite.</p>` : ''}
       ${d.kind === 'master' ? `
         <label class="lbl" for="bdr-species">Pokémon</label>
@@ -1228,7 +1243,7 @@ async function onBinderSlot(i) {
     ${cands.length ? `<p class="hint">${cands.length > 1 ? `Tu as ${cands.length} cartes de ce Pokémon : choisis celle qui va dans la pochette.` : 'La carte rangée dans cette pochette.'}</p>
       <ul class="rows">${cands.map((c) => `<li data-pick="${c.uid}" class="${s.card?.uid === c.uid ? 'picked' : ''}">
         ${c.img ? `<img class="thumb" src="${esc(c.img)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
-        <div class="meta"><div class="name">${esc(c.name)}</div><div class="sub">${esc(c.set)} ${esc(c.number ?? '')} · ${esc(c.lang)}</div></div>
+        <div class="meta"><div class="name">${esc(c.name)}</div><div class="sub">${esc(c.set)} ${esc(c.number ?? '')} · ${esc(langLabel(c.lang))}</div></div>
         <div class="amt">${unitEur(c) ? eur(unitEur(c)) : '—'}${s.card?.uid === c.uid ? '<small>dans la pochette</small>' : ''}</div></li>`).join('')}</ul>`
       : `<p class="hint">Aucune carte de ${esc(name)} dans ton classeur${b.lang !== 'all' ? ` en ${b.lang}` : ''}.</p>`}
     <div class="sheet-actions">${s.card ? '<button class="btn ghost" data-act="open">Voir la fiche</button>' : ''}<button class="btn ${s.card ? '' : 'foil'}" data-act="find">Chercher ${esc(name)}</button></div></div>`;
@@ -1243,9 +1258,9 @@ async function onBinderSlot(i) {
     if (act === 'open') { sheet.close(); openSheet(s.card); }
     if (act === 'find') {
       sheet.close();
-      if (b.lang === 'JP' || b.lang === 'CN') { prefs.source = b.lang === 'JP' ? 'pokemon-jp' : 'pokemon-cn'; savePrefs(); renderSources(); }
+      if (['JP', 'CN', 'CNS'].includes(b.lang)) { prefs.source = { JP: 'pokemon-jp', CN: 'pokemon-cn', CNS: 'pokemon-cs' }[b.lang]; savePrefs(); renderSources(); }
       showView('add', { focus: false });
-      const qs = b.lang === 'EN' || b.lang === 'JP' ? s.species.en : b.lang === 'CN' ? (s.species.zht || s.species.en) : s.species.fr;
+      const qs = b.lang === 'EN' || b.lang === 'JP' ? s.species.en : b.lang === 'CN' ? (s.species.zht || s.species.en) : b.lang === 'CNS' ? (s.species.zhs || s.species.fr) : s.species.fr;
       $('#q').value = qs; search(qs);
     }
   };
@@ -1261,7 +1276,7 @@ function openSlotPicker(b, i) {
       .sort((x, y) => unitEur(y) - unitEur(x)).slice(0, 60);
     $('#slot-list').innerHTML = list.map((c) => `<li data-place="${c.uid}">
       ${c.img ? `<img class="thumb" src="${esc(c.img)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
-      <div class="meta"><div class="name">${esc(c.name)}</div><div class="sub">${esc(c.set)} ${esc(c.number ?? '')} · ${esc(c.lang)}</div></div>
+      <div class="meta"><div class="name">${esc(c.name)}</div><div class="sub">${esc(c.set)} ${esc(c.number ?? '')} · ${esc(langLabel(c.lang))}</div></div>
       <div class="amt">${unitEur(c) ? eur(unitEur(c)) : '—'}</div></li>`).join('') || '<li class="empty">Aucune carte ne correspond.</li>';
   };
   $('#sheet-body').innerHTML = `<div class="sheet-inner"><div class="grabber"></div><h2>Pochette ${i + 1}</h2>
@@ -1378,6 +1393,7 @@ const rawEur = (c) => (!c.price || typeof c.price.value !== 'number' ? 0 : c.pri
 function costLabel(c) {
   if (isGraded(c)) return typeof c.manualPrice === 'number' ? `cote ${esc(gradeText(c))}` : 'cote carte brute';
   if (c.source === 'pokemon-cn' && typeof c.manualPrice !== 'number') return 'cote (version JP)';
+  if (c.source === 'pokemon-cs' && typeof c.manualPrice !== 'number') return c.est ? `cote estimée (${esc(SOURCES[c.est.key]?.label ?? '')})` : 'pas de cote';
   return `cote${c.price?.currency === 'USD' && typeof c.manualPrice !== 'number' ? ' (convertie)' : ''}`;
 }
 function gradedNote(c) {
@@ -1396,7 +1412,7 @@ function gradedLinks(c) {
   return `<a href="https://www.ebay.fr/sch/i.html?_nkw=${q}&LH_Sold=1&LH_Complete=1" target="_blank" rel="noopener">Ventes eBay ${esc(gradeText(c))}</a>${cert}`;
 }
 
-const sealedSub = (c) => `${esc(c.number || 'Scellé')} · ${esc(c.lang)}${c.set && c.set !== c.number && !/^pok[eé]mon /i.test(c.set) ? ` · ${esc(c.set)}` : ''}${c.qty > 1 ? ` · ${c.qty} exemplaires` : ''}`;
+const sealedSub = (c) => `${esc(c.number || 'Scellé')} · ${esc(langLabel(c.lang))}${c.set && c.set !== c.number && !/^pok[eé]mon /i.test(c.set) ? ` · ${esc(c.set)}` : ''}${c.qty > 1 ? ` · ${c.qty} exemplaires` : ''}`;
 function openSheet(c) {
   if (c.list === 'sold') return openSoldSheet(c);
   const wish = c.list === 'wish';
@@ -1409,7 +1425,7 @@ function openSheet(c) {
       ${cardEl(c, { holo: true, cls: 'big-card' })}
       <div class="sheet-title">
         <h2>${esc(c.name)}</h2>
-        <p>${isSealed(c) ? sealedSub(c) : `${esc(c.set)}${c.number ? ` · n° ${esc(c.number)}` : ''} · ${esc(c.lang)} · ${isGraded(c) ? `<b class="grade-chip ${c.grading?.grade === '10' ? 'ten' : ''}">${esc(gradeText(c))}</b>${c.grading?.subs?.length ? ` · ${esc(c.grading.subs.join(' / '))}` : ''}${c.grading?.cert ? ` · certificat ${esc(c.grading.cert)}` : ''}` : esc(c.condition)}${c.qty > 1 ? ` · ${c.qty} exemplaires` : ''}`}</p>
+        <p>${isSealed(c) ? sealedSub(c) : `${esc(c.set)}${c.number ? ` · n° ${esc(c.number)}` : ''} · ${esc(langLabel(c.lang))} · ${isGraded(c) ? `<b class="grade-chip ${c.grading?.grade === '10' ? 'ten' : ''}">${esc(gradeText(c))}</b>${c.grading?.subs?.length ? ` · ${esc(c.grading.subs.join(' / '))}` : ''}${c.grading?.cert ? ` · certificat ${esc(c.grading.cert)}` : ''}` : esc(c.condition)}${c.qty > 1 ? ` · ${c.qty} exemplaires` : ''}`}</p>
       </div>
       <div class="stat-row">
         <div><span>${value ? eur(value) : '—'}</span><small>${costLabel(c)}</small></div>
@@ -1516,7 +1532,7 @@ function openSoldSheet(c) {
       ${cardEl(c, { cls: 'big-card sold-card' })}
       <div class="sheet-title">
         <h2>${esc(c.name)}</h2>
-        <p>${esc(c.set)}${c.number ? ` · n° ${esc(c.number)}` : ''} · ${esc(c.lang)}${isGraded(c) ? ` · <b class="grade-chip">${esc(gradeText(c))}</b>` : ''}</p>
+        <p>${esc(c.set)}${c.number ? ` · n° ${esc(c.number)}` : ''} · ${esc(langLabel(c.lang))}${isGraded(c) ? ` · <b class="grade-chip">${esc(gradeText(c))}</b>` : ''}</p>
         <p class="sold-line">Vendue le ${fmtDate(c.sale.date)}${c.sale.where ? ` sur ${esc(c.sale.where)}` : ''}${q > 1 ? ` · ${q} exemplaires` : ''}</p>
       </div>
       <div class="stat-row">
@@ -1607,6 +1623,123 @@ function openSaleForm(card) {
   };
 }
 
+// ---------- Chinois simplifié (Chine continentale) ----------
+// Pas de liste de cartes gratuite : on choisit l'extension, et la cote vient d'une carte équivalente
+// (même illustration) en japonais ou en chinois traditionnel, affichée comme une estimation.
+const csMode = () => prefs.source === 'pokemon-cs';
+const csSets = () => idxLoaded['pokemon-cs']?.sets ?? [];
+const csSetLabel = (x) => `${x[0]} ${x[1]}`;
+const csSetOf = (label) => csSets().find((x) => label === csSetLabel(x) || label === x[0] || String(label).startsWith(`${x[0]} `));
+const SUFFIX = /\b(ex|EX|GX|V|VMAX|VSTAR|BREAK)\b/;
+const fromScan = () => !!$('#results')._fromScan;
+
+function estOf(r) {
+  const variants = Object.keys(r.prices ?? {});
+  return { key: r.key, refId: r.refId, variant: variants[0] ?? 'normal', name: r.name, set: r.set, number: r.number, img: r.img };
+}
+function estPrice(est) {
+  if (!est) return null;
+  const pm = catalogOf(idxLoaded[est.key])?.byRef.get(est.refId)?.[5];
+  const v = pm && (pm[est.variant] ?? Object.values(pm)[0]);
+  return typeof v === 'number' ? { value: v, currency: idxCurrency(est.key), at: Date.now(), est: true } : null;
+}
+// nom affiché : nom français + nom chinois simplifié (« Dracaufeu ex · 喷火龙 »)
+async function csName(text) {
+  const dex = await loadDex().catch(() => null);
+  const id = dex && speciesOfName(dex, text)[0];
+  if (!id) return String(text ?? '').replace(/\s*-\s*\d.*$/, '');
+  const sp = dex.byId.get(id);
+  const suf = String(text).match(SUFFIX)?.[1];
+  return `${sp.fr}${suf ? ` ${suf}` : ''} · ${sp.zhs || sp.zht}`;
+}
+async function openCsForm({ name = '', set = '', number = '', img = '', est = null, refId = null } = {}) {
+  await loadIndex('pokemon-cs').catch(() => null);
+  const card = {
+    uid: uid(), source: 'pokemon-cs', refId, name, set: set || prefs.lastCsSet || (csSets()[0] ? csSetLabel(csSets()[0]) : ''), number, img,
+    game: 'Pokémon', lang: 'CNS', qty: 1, condition: 'NM', variant: 'normal', addedAt: Date.now(), ...(est ? { est } : {}),
+  };
+  const p = estPrice(est);
+  if (p) card.price = p;
+  openForm({ card, isNew: true });
+}
+// une carte d'un autre catalogue choisie en mode chinois simplifié : elle sert d'équivalent pour la cote
+async function csFromRow(r) {
+  await loadIndex(r.key).catch(() => null);
+  const alias = catalogOf(idxLoaded[r.key])?.byRef.get(r.refId)?.[6] ?? '';
+  return {
+    name: await csName(`${r.name} ${alias}`),
+    number: fromScan() ? lastScanNumber : '',
+    img: fromScan() && lastScanThumb ? lastScanThumb : r.img,
+    est: estOf(r),
+  };
+}
+// les cartes JP et CN (traditionnel) d'une espèce, pour trouver la même illustration
+async function speciesRows(id) {
+  const dex = await loadDex();
+  const out = [];
+  for (const k of ['pokemon-jp', 'pokemon-cn']) {
+    const idx = await loadIndex(k).catch(() => null);
+    if (!idx) continue;
+    for (const r of idx.cards) if (speciesOfName(dex, `${r[1]} ${r[6] ?? ''}`).includes(id)) out.push(rowFromIndex(k, r));
+  }
+  return out;
+}
+async function csSearch(q) {
+  const status = $('#search-status');
+  const [idx, dex] = await Promise.all([loadIndex('pokemon-cs').catch(() => null), loadDex().catch(() => null)]);
+  const rows = [];
+  if (idx) { const m = matcher(q); for (const r of idx.cards) if (m(r) >= 0) rows.push(rowFromIndex('pokemon-cs', r)); }
+  const t = norm(q.trim());
+  if (dex && t) {
+    const hits = dex.species.filter((sp) => [sp.fr, sp.en].some((n) => norm(n).startsWith(t)) || [sp.zhs, sp.zht, sp.ja].some((n) => n && n.includes(q.trim())) || String(sp.id) === t);
+    for (const sp of hits.slice(0, 8)) rows.push({ key: 'pokemon-cs', cs: 'species', species: sp.id, refId: null, name: `${sp.fr} · ${sp.zhs || sp.zht}`, set: 'Choisis l’extension et la cote', number: dexNo(sp.id), img: sprite(sp.id) });
+  }
+  rows.push({ key: 'pokemon-cs', cs: 'blank', refId: null, name: 'Autre carte en chinois simplifié', set: 'Saisie à la main', number: '', img: '' });
+  status.textContent = rows.length > 1
+    ? 'Chinois simplifié : choisis le Pokémon, puis l’extension et la carte équivalente pour la cote. Le scan marche aussi.'
+    : 'Aucun Pokémon de ce nom. Essaie le nom français, anglais ou chinois, ou saisis la carte à la main.';
+  renderResults(rows, false);
+}
+
+function estBoxHTML(card) {
+  const e = card.est;
+  if (!e) return `<p class="hint small">Pas encore de cote. Choisis la même carte en japonais ou en chinois traditionnel (même illustration) : sa cote servira d’estimation.</p>
+    <button type="button" class="btn ghost wide" data-est="pick">Choisir l’équivalent</button>`;
+  const p = estPrice(e);
+  return `<div class="est-row">${e.img ? `<img class="thumb" src="${esc(e.img)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
+      <div class="meta"><div class="name">${esc(e.name)}</div><div class="sub">${esc(SOURCES[e.key]?.label ?? '')} · ${esc(e.set)} · ${esc(e.number)}</div></div>
+      <div class="amt">${p ? eur(p.currency === 'USD' ? p.value * meta.usdToEur : p.value) : '—'}<small>estimation</small></div></div>
+    <div class="est-actions"><button type="button" class="btn ghost small" data-est="pick">Changer</button><button type="button" class="btn ghost small" data-est="clear">Retirer</button></div>`;
+}
+async function openEstPicker(card, box) {
+  box.innerHTML = '<p class="hint small">Recherche des cartes équivalentes…</p>';
+  const dex = await loadDex().catch(() => null);
+  const nameNow = $('#dlg-form input[name=name]')?.value || card.name;
+  const id = dex && speciesOfName(dex, nameNow)[0];
+  let rows = [];
+  if (id) rows = await speciesRows(id);
+  else {
+    const m = matcher(nameNow);
+    for (const k of ['pokemon-jp', 'pokemon-cn']) { const idx = await loadIndex(k).catch(() => null); if (idx) for (const r of idx.cards) if (m(r) >= 0) rows.push(rowFromIndex(k, r)); }
+  }
+  rows.sort((a, b) => rowEur(b.key, b.prices) - rowEur(a.key, a.prices));
+  const draw = (f = '') => {
+    const terms = norm(f).split(/\s+/).filter(Boolean);
+    const list = rows.filter((r) => terms.every((t) => norm(`${r.name} ${r.set} ${r.number} ${SOURCES[r.key].label}`).includes(t))).slice(0, 60);
+    box.querySelector('.est-list').innerHTML = list.map((r) => `<li data-er="${rows.indexOf(r)}">
+      ${r.img ? `<img class="est-img" src="${esc(r.img)}" alt="" loading="lazy">` : '<div class="est-img"></div>'}
+      <span class="est-cap"><b>${esc(String(r.number).split('/')[0])}</b> ${esc(r.set)}<br>${rowEur(r.key, r.prices) ? eur(rowEur(r.key, r.prices)) : '—'} · ${r.key === 'pokemon-jp' ? 'JP' : 'CN'}</span></li>`).join('')
+      || '<li class="empty">Aucune carte trouvée. Vérifie le nom du Pokémon, ou mets une cote à la main.</li>';
+  };
+  box.innerHTML = `<p class="hint small">${id ? `${rows.length} cartes de ce Pokémon en japonais et chinois traditionnel.` : 'Tape le nom du Pokémon dans le champ Nom pour mieux cibler.'} Touche celle qui a la même illustration.</p>
+    <input type="search" class="est-filter" placeholder="Filtrer : extension, numéro…" aria-label="Filtrer les cartes équivalentes">
+    <ul class="est-list"></ul>
+    <button type="button" class="btn ghost small" data-est="cancel">Annuler</button>`;
+  draw();
+  box.querySelector('.est-filter').oninput = (e) => draw(e.target.value);
+  box._rows = rows;
+}
+
 // ---------- Formulaire ajout / édition ----------
 const opts = (arr, sel) => arr.map((v) => `<option ${v === sel ? 'selected' : ''}>${esc(v)}</option>`).join('');
 const num = (v) => (v === '' || v == null || isNaN(Number(String(v).replace(',', '.'))) ? null : Number(String(v).replace(',', '.')));
@@ -1615,30 +1748,38 @@ const val = (v) => (v == null ? '' : String(v).replace('.', ','));
 function openForm({ card, isNew, variants = [], title }) {
   if (isNew && scanGrading && !card.grading) { card.grading = scanGrading; card.condition = 'Gradée'; }
   if (isNew) scanGrading = null;
-  const manual = card.source === 'manual';
+  const cs = card.source === 'pokemon-cs';
+  const manual = card.source === 'manual' || cs;
   const wish = card.list === 'wish';
+  const csOpts = cs ? [...csSets().map((x) => csSetLabel(x)), 'Promo', 'Autre'] : [];
+  if (cs && card.set && !csOpts.includes(card.set)) csOpts.unshift(card.set);
   $('#dlg-body').innerHTML = `
     <div class="form-head">${cardEl(card)}
       <div><h2 tabindex="-1" autofocus>${esc(title || card.name || 'Nouvelle carte')}</h2><p class="hint">${esc(card.set ?? '')} ${esc(card.number ?? '')}</p></div></div>
     ${manual ? `
       <label class="field">Nom<input name="name" required value="${esc(card.name)}" placeholder="Ex. Dracaufeu ex"></label>
-      <div class="grid2">
+      ${cs ? `<div class="grid2">
+        <label class="field span2">Extension (chinois simplifié)<select name="set">${opts(csOpts, card.set)}</select></label>
+        <label class="field">Numéro<input name="number" value="${esc(card.number)}" placeholder="ex. 045/207"></label>
+        <label class="field">Langue<input value="CN simplifié" disabled></label>
+      </div>
+      <div class="est-box"><span class="lbl">Cote estimée</span><div id="est-box">${estBoxHTML(card)}</div></div>` : `<div class="grid2">
         <label class="field">Jeu<select name="game">${opts(GAMES, card.game || 'Pokémon')}</select></label>
-        <label class="field">Langue<select name="lang">${opts(LANGS, card.lang || 'CN')}</select></label>
+        <label class="field">Langue<select name="lang">${optsLang(card.lang || 'CN')}</select></label>
         <label class="field">Set<input name="set" value="${esc(card.set)}"></label>
         <label class="field">Numéro<input name="number" value="${esc(card.number)}"></label>
-      </div>
+      </div>`}
       <input type="hidden" name="img" value="${esc(card.img)}">
       <label class="btn ghost wide">${card.img ? 'Reprendre la photo' : 'Ajouter une photo'}<input id="dlg-photo" type="file" accept="image/*" capture="environment" hidden></label>` : ''}
     <div class="grid2">
       <label class="field">Quantité
         <div class="stepper"><button type="button" data-step="-1" aria-label="Moins">−</button><input name="qty" inputmode="numeric" value="${card.qty || 1}"><button type="button" data-step="1" aria-label="Plus">+</button></div></label>
-      ${isSealed(card) || card.source === 'pokemon-jp' || card.source === 'pokemon-cn' ? `<label class="field">Langue<select name="lang">${opts(LANGS, card.lang || 'FR')}</select></label>` : ''}
+      ${isSealed(card) || card.source === 'pokemon-jp' || card.source === 'pokemon-cn' ? `<label class="field">Langue<select name="lang">${optsLang(card.lang || 'FR')}</select></label>` : ''}
       <label class="field" id="cond-field" ${isGraded(card) || isSealed(card) ? 'hidden' : ''}>État<select name="condition">${opts(CONDITIONS, CONDITIONS.includes(card.condition) ? card.condition : 'NM')}</select></label>
       ${variants.length > 1 ? `<label class="field">Version<select name="variant">${opts(variants, card.variant)}</select></label>` : ''}
       <label class="field">Payé l'unité (€)<input name="buyPrice" inputmode="decimal" value="${val(card.buyPrice)}" placeholder="facultatif"></label>
       ${wish || isNew ? `<label class="field">Objectif wishlist (€)<input name="target" inputmode="decimal" value="${val(card.target)}" placeholder="prix visé"></label>` : ''}
-      <label class="field"><span id="manual-label">${isGraded(card) ? 'Cote gradée (€)' : 'Cote manuelle (€)'}</span><input name="manualPrice" inputmode="decimal" value="${val(card.manualPrice)}" placeholder="${isGraded(card) ? 'prix d’une vente récente' : manual ? 'ta propre estimation' : 'remplace la cote'}"></label>
+      <label class="field"><span id="manual-label">${isGraded(card) ? 'Cote gradée (€)' : 'Cote manuelle (€)'}</span><input name="manualPrice" inputmode="decimal" value="${val(card.manualPrice)}" placeholder="${isGraded(card) ? 'prix d’une vente récente' : cs ? 'remplace l’estimation' : manual ? 'ta propre estimation' : 'remplace la cote'}"></label>
     </div>
     <div class="grading ${isGraded(card) ? 'on' : ''}" ${isSealed(card) ? 'hidden' : ''}>
       <label class="switch"><span><strong>Carte gradée</strong><br><span class="hint">PSA, CGC, BGS, PCA…</span></span><input type="checkbox" name="graded" ${isGraded(card) ? 'checked' : ''}></label>
@@ -1665,6 +1806,25 @@ function openForm({ card, isNew, variants = [], title }) {
     $('#dlg-form input[name=manualPrice]').placeholder = on ? 'prix d’une vente récente' : manual ? 'ta propre estimation' : 'remplace la cote';
   };
   $('#dlg-body').onclick = (e) => {
+    const eb = e.target.closest('[data-est],[data-er]');
+    if (eb && cs) {
+      const box = $('#est-box');
+      if (eb.dataset.est === 'pick') return openEstPicker(card, box);
+      if (eb.dataset.est === 'clear') { delete card.est; delete card.price; box.innerHTML = estBoxHTML(card); return; }
+      if (eb.dataset.est === 'cancel') { box.innerHTML = estBoxHTML(card); return; }
+      if (eb.dataset.er != null) {
+        const r = box._rows[Number(eb.dataset.er)];
+        card.est = estOf(r);
+        card.price = estPrice(card.est) ?? undefined;
+        if (!card.price) delete card.price;
+        const nameIn = $('#dlg-form input[name=name]');
+        if (nameIn && !nameIn.value.trim()) csName(r.name).then((n) => { nameIn.value = n; });
+        if (!card.img) { card.img = r.img; $('#dlg-form input[name=img]').value = r.img; $('.form-head .tcg').outerHTML = cardEl({ img: r.img, name: '' }); }
+        box.innerHTML = estBoxHTML(card);
+        buzz(10);
+        return;
+      }
+    }
     const step = e.target.closest('[data-step]');
     if (!step) return;
     const input = $('#dlg-form input[name=qty]');
@@ -1693,6 +1853,7 @@ function openForm({ card, isNew, variants = [], title }) {
       const f = new FormData($('#dlg-form'));
       for (const k of ['name', 'game', 'lang', 'set', 'number', 'img', 'condition', 'variant']) if (f.has(k)) card[k] = f.get(k);
       if (isSealed(card)) card.condition = 'Scellé';
+      if (cs) { card.lang = 'CNS'; card.game = 'Pokémon'; if (card.set) { prefs.lastCsSet = card.set; savePrefs(); } }
       if ((card.source === 'pokemon-jp' || card.source === 'pokemon-cn') && ['JP', 'CN', 'KR'].includes(card.lang) && prefs.asianLang !== card.lang) { prefs.asianLang = card.lang; savePrefs(); }
       if (manual && !card.name) card.name = 'Carte sans nom';
       card.qty = Math.max(1, parseInt(f.get('qty'), 10) || 1);
@@ -1744,7 +1905,7 @@ function renderSources() {
 }
 
 function rowFromIndex(key, r) {
-  const img = String(r[7] ?? '').startsWith('tp:') ? tcgImg(r[7].slice(3)) : r[7] ? `${r[7]}/low.webp` : SOURCES[key].kind === 'tcgdex' || SOURCES[key].sealed ? '' : tcgImg(r[0]);
+  const img = String(r[7] ?? '').startsWith('tp:') ? tcgImg(r[7].slice(3)) : r[7] ? `${r[7]}/low.webp` : SOURCES[key].kind === 'tcgdex' || SOURCES[key].kind === 'cs' || SOURCES[key].sealed ? '' : tcgImg(r[0]);
   return { key, refId: r[0], name: r[1], set: r[2], number: r[3], rarity: r[4], prices: r[5], img, abbr: r[8] ?? '', trend: r[9] ?? null };
 }
 
@@ -1778,7 +1939,9 @@ async function search(q) {
   const status = $('#search-status');
   $('#results').innerHTML = '';
   $('#scan-preview').classList.add('hidden');
+  $('#results')._fromScan = false;
   if (!q.trim()) return;
+  if (sel === 'pokemon-cs') return csSearch(q);
   status.textContent = sel === ALL ? 'Recherche dans tous les jeux…' : 'Recherche…';
   const match = matcher(q);
   const found = [];
@@ -1826,6 +1989,12 @@ function renderResults(rows, withSource = false) {
 }
 
 async function addFromResult(r) {
+  if (r.key === 'pokemon-cs') {
+    if (r.cs === 'species') return openCsForm({ name: r.name, img: fromScan() ? lastScanThumb : '' });
+    if (r.cs === 'blank') return openCsForm({ img: fromScan() ? lastScanThumb : '', number: fromScan() ? lastScanNumber : '' });
+    return openCsForm({ name: r.name, set: r.set, number: r.number, img: r.img, refId: r.refId });
+  }
+  if (csMode() && SOURCES[r.key]?.game === 'Pokémon' && !SOURCES[r.key].sealed) return openCsForm(await csFromRow(r));
   const src = SOURCES[r.key];
   const card = {
     uid: uid(), source: r.key, refId: r.refId, name: r.name, set: r.set, number: r.number, img: r.img,
@@ -1861,6 +2030,7 @@ async function addFromResult(r) {
 
 // ---------- Scan ----------
 let lastScanThumb = '';
+let lastScanNumber = '';
 const tcgdexSets = {};
 
 async function findPokemonDex(key, n, total) {
@@ -2042,15 +2212,18 @@ async function handleScanResult(res) {
   if (res.slab) return handleSlab(res);
   const preview = $('#scan-preview');
   lastScanThumb = res.thumb;
+  lastScanNumber = res.pokemon?.[0]?.raw ?? res.promos?.[0]?.raw ?? '';
+  $('#results')._fromScan = true;
   preview.src = res.thumb;
   preview.classList.remove('hidden');
-  let rows = await candidatesFor(res);
+  // chinois simplifié : les numéros ne correspondent pas aux catalogues JP ; on passe par l'illustration et le nom
+  let rows = csMode() ? [] : await candidatesFor(res);
   const read = [...res.pokemon.map((p) => p.raw), ...res.codes, ...(res.promos ?? []).map((p) => p.raw)].join(', ');
   let byName = false;
   if (!rows.length) {
     await Promise.all(Object.keys(SOURCES).filter((k) => !SOURCES[k].sealed).map((k) => loadIndex(k).catch(() => null)));
     if (res.imageRows) res.byImage = 'sure';
-    rows = res.imageRows ?? findByName(res.text);
+    rows = res.imageRows ?? (csMode() ? [] : findByName(res.text));
     if (!rows.length) rows = findCjkName(res.text);
     // l'illustration : comparée aux empreintes du catalogue (quelques millisecondes)
     if (!rows.length && res.photo) {
@@ -2061,11 +2234,17 @@ async function handleScanResult(res) {
       } catch {}
     }
     // dernier recours : lire le nom imprimé en japonais ou en chinois (modèle chargé à la demande)
-    if (!rows.length && res.photo && !(res.pokemon.length || res.codes.length || res.promos?.length)) {
+    if (!rows.length && res.photo && (csMode() || !(res.pokemon.length || res.codes.length || res.promos?.length))) {
       status.textContent = 'Numéro illisible : lecture du nom japonais ou chinois…';
       try {
-        const t = await readCjkName(res.photo, res.rect, prefs.asianLang === 'CN' ? 'chi_tra' : 'jpn');
+        const t = await readCjkName(res.photo, res.rect, csMode() ? 'chi_sim' : prefs.asianLang === 'CN' ? 'chi_tra' : 'jpn');
         rows = findCjkName(t);
+        // chinois simplifié : le nom lu donne le Pokémon, puis ses cartes JP / CN pour retrouver l'illustration
+        if (csMode()) {
+          const dex = await loadDex().catch(() => null);
+          const id = dex && dex.speciesOf(t)[0];
+          if (id) rows = await speciesRows(id);
+        }
         res.text += `\n${t}`;
       } catch {}
     }
@@ -2074,6 +2253,11 @@ async function handleScanResult(res) {
   rows = await rankCandidates(rows, res);
   buzz(rows.length ? 20 : [10, 60, 10]);
   if (rows.length === 1 && !byName) { status.textContent = `Numéro ${read} lu.`; renderResults(rows, true); return addFromResult(rows[0]); }
+  if (!rows.length && csMode() && !res.promos?.length) {
+    status.textContent = `Carte en chinois simplifié${lastScanNumber ? ` n° ${lastScanNumber}` : ''} : Pokémon non reconnu, indique son nom puis choisis la carte équivalente pour la cote.`;
+    $('#results').innerHTML = '';
+    return openCsForm({ number: lastScanNumber, img: lastScanThumb });
+  }
   if (!rows.length && res.promos?.length) {
     const p = res.promos[0];
     // le nom : celui d'une carte connue qui ressemble au nom lu en chinois ou japonais, sinon rien
@@ -2082,18 +2266,23 @@ async function handleScanResult(res) {
       status.textContent = `Carte promo ${p.raw} lue. Lecture du nom…`;
       try {
         await Promise.all(['pokemon-jp', 'pokemon-cn'].map((k) => loadIndex(k).catch(() => null)));
-        const named = findCjkName(await readCjkName(res.photo, res.rect, prefs.asianLang === 'JP' ? 'jpn' : 'chi_tra'));
+        const read = await readCjkName(res.photo, res.rect, csMode() ? 'chi_sim' : prefs.asianLang === 'JP' ? 'jpn' : 'chi_tra');
+        const named = findCjkName(read);
         if (named.length) name = String(named[0].name).replace(/\s*-\s*\d.*$/, '');
+        // chinois simplifié : le Pokémon d'après son nom chinois (noms du Pokédex)
+        if (csMode()) { const n = await csName(read); if (n.includes(' · ')) name = n; }
       } catch {}
     }
     status.textContent = `Carte promo ${p.raw} lue. Les promos asiatiques ne sont dans aucun catalogue gratuit : la fiche est pré-remplie${name ? '' : ', ajoute le nom'}.`;
     $('#results').innerHTML = '';
+    if (csMode()) return openCsForm({ name: name && !name.includes(' · ') ? await csName(name) : name, number: p.raw, img: lastScanThumb, set: 'Promo' });
     return openForm({
       card: { uid: uid(), source: 'manual', name, set: `Promo ${p.set}`, number: p.raw, img: lastScanThumb, game: 'Pokémon', lang: prefs.asianLang || 'CN', qty: 1, condition: 'NM', addedAt: Date.now() },
       isNew: true,
     });
   }
-  if (res.byImage) status.textContent = res.byImage === 'sure'
+  if (csMode() && rows.length) status.textContent = 'Chinois simplifié : touche la carte qui a la même illustration, elle servira pour la cote. Tu choisiras ensuite l’extension.';
+  else if (res.byImage) status.textContent = res.byImage === 'sure'
     ? `Numéro illisible, carte reconnue à son illustration : « ${rows[0].name} ». Vérifie et touche-la.`
     : 'Numéro illisible. Voici les cartes dont l’illustration ressemble le plus : touche la bonne.';
   else if (byName) status.textContent = `Numéro illisible, mais le nom « ${rows[0].name} » a été reconnu. Touche la bonne carte.`;
@@ -2206,7 +2395,7 @@ async function openScanner() {
   };
   live.onTorch = (on) => { $('#scan-torch').classList.toggle('on', on); toast('Lampe allumée : il fait sombre'); };
   live.onNameText = (text, cjk) => (cjk ? findCjkName(text) : findByName(text)).length > 0;
-  live.cjkPrefer = prefs.asianLang === 'CN' ? 'chi_tra' : 'jpn';
+  live.cjkPrefer = csMode() ? 'chi_sim' : prefs.asianLang === 'CN' ? 'chi_tra' : 'jpn';
   try {
     await live.start();
     $('#scan-torch').classList.toggle('hidden', !live.canTorch);
@@ -2700,7 +2889,7 @@ function openForeignCard(c, prof) {
       <div class="grabber"></div>
       ${cardEl(c, { holo: true, cls: 'big-card' })}
       <div class="sheet-title"><h2>${esc(c.name)}</h2>
-        <p>${esc(c.set)}${c.number ? ` · n° ${esc(c.number)}` : ''} · ${esc(c.lang)}${c.qty > 1 ? ` · ${c.qty} exemplaires` : ''}</p></div>
+        <p>${esc(c.set)}${c.number ? ` · n° ${esc(c.number)}` : ''} · ${esc(langLabel(c.lang))}${c.qty > 1 ? ` · ${c.qty} exemplaires` : ''}</p></div>
       <div class="stat-row"><div><span>${c.value ? eur(c.value) : '—'}</span><small>cote</small></div>
         <div><span>${esc(prof?.name?.split(' ')[0] ?? '')}</span><small>${c.list === 'wish' ? 'la cherche' : 'l’a'}</small></div>
         ${!sync.user && !owned().length ? `<div><span>${esc(c.lang || '—')}</span><small>langue</small></div>` : `<div><span>${have ? 'Oui' : 'Non'}</span><small>dans ton classeur</small></div>`}</div>

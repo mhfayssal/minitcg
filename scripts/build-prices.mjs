@@ -363,6 +363,50 @@ export async function buildChineseCatalog(jpByProduct, usdToEur, dir = tcgdexDir
   }
 }
 
+// ---------- Pokémon chinois simplifié (Chine continentale) ----------
+// Extensions propres (CSM…C, CS…C, CSV…C, CBB…C) : TCGdex donne la liste et le nombre de cartes,
+// mais presque jamais les cartes elles-mêmes. L'appli s'en sert pour le choix de l'extension ;
+// la cote vient d'une carte équivalente (même illustration) choisie dans l'appli.
+export async function buildSimplifiedCatalog(jpByProduct, usdToEur, dir = tcgdexDir) {
+  if (!dir) return null;
+  try {
+    const root = join(dir, 'data-asia');
+    const files = await walk(root);
+    const sets = new Map();
+    for (const f of files) {
+      const src = await readFile(f, 'utf8');
+      if (!/^\tcardCount:/m.test(src)) continue;
+      // l'identifiant du fichier : celui écrit dedans est parfois faux (CBB1C.ts contient « CSV1C »)
+      const id = f.slice(f.lastIndexOf('/') + 1, -3);
+      const zh = nameIn(src, 'zh-cn');
+      if (!id || !zh || !/C$/.test(id)) continue;
+      sets.set(f.slice(0, -3), { id, name: zh, official: Number(src.match(/official:\s*(\d+)/)?.[1] ?? 0), date: src.match(/releaseDate:\s*["']([^"']+)["']/)?.[1] ?? '' });
+    }
+    const rows = [];
+    for (const f of files) {
+      const d = f.slice(0, f.lastIndexOf('/'));
+      const set = sets.get(d);
+      if (!set) continue;
+      const src = await readFile(f, 'utf8');
+      const zh = nameIn(src, 'zh-cn');
+      if (!zh) continue;
+      const local = f.slice(d.length + 1, -3);
+      const tp = Number(src.match(/tcgplayer:\s*(\d+)/)?.[1] ?? 0) || null;
+      const jp = tp ? jpByProduct.get(tp) : null;
+      const usd = jp ? jp[5]?.Normal ?? jp[5]?.Holofoil ?? Object.values(jp[5] ?? {})[0] : null;
+      const number = set.official ? `${local.padStart(3, '0')}/${String(set.official).padStart(3, '0')}` : `${local}/${set.id}`;
+      const alias = [nameIn(src, 'ja'), nameIn(src, 'en'), jp ? baseName(jp[1]) : ''].filter(Boolean).join(' · ');
+      rows.push([`${set.id}-${local}`, zh, `${set.id} ${set.name}`, number, (src.match(/^\trarity:\s*["']([^"']+)["']/m)?.[1] ?? '').replace(/^None$/, ''), usd ? { normal: Math.round(usd * usdToEur * 100) / 100 } : {}, alias, tp ? `tp:${tp}` : '', set.id]);
+    }
+    const list = [...sets.values()].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id)).map((x) => [x.id, x.name, x.official, x.date]);
+    console.log(`✔ Pokémon CN simplifié (TCGdex) : ${list.length} extensions, ${rows.length} cartes connues`);
+    return { currency: 'EUR', sets: list, cards: rows };
+  } catch (e) {
+    console.warn(`⚠ Catalogue chinois simplifié indisponible : ${e.message}`);
+    return null;
+  }
+}
+
 // Rentabilité des displays TCGplayer (One Piece, Gundam, Dragon Ball Fusion World, Pokémon JP)
 function gameProfitability(key, groups, cards, sealed, usdToEur) {
   const model = BOX_MODELS[key];
@@ -531,6 +575,8 @@ async function main() {
   }
   await writeFile(new URL('sealed.json', OUT), JSON.stringify({ currency: 'EUR', cards: sealedRows }));
   const cn = await buildChineseCatalog(jpByProduct, meta.usdToEur);
+  const cs = await buildSimplifiedCatalog(jpByProduct, meta.usdToEur);
+  if (cs) await writeFile(new URL('pokemon-cs.json', OUT), JSON.stringify(cs));
   if (jaNames.size) {
     // ajoute le nom japonais aux cartes du catalogue JP (champ alias), puis réécrit le fichier
     const file = new URL('pokemon-jp.json', OUT);

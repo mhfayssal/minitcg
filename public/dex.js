@@ -56,5 +56,5 @@ export function makeDex(data) {
     return out;
   }
 
-  return { species, byId, speciesOf, label: (s, lang) => (lang === 'EN' ? s.en : lang === 'JP' ? s.ja || s.en : lang === 'CN' ? s.zht || s.zhs || s.en : s.fr) };
+  return { species, byId, speciesOf, label: (s, lang) => (lang === 'EN' ? s.en : lang === 'JP' ? s.ja || s.en : lang === 'CN' ? s.zht || s.zhs || s.en : lang === 'CNS' ? s.zhs || s.zht || s.en : s.fr) };
 }

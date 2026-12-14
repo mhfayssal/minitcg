@@ -1,7 +1,7 @@
 importScripts('alerts.js');
 
 // Cache de l'appli pour un usage hors-ligne. Incrémente VERSION à chaque modif du front.
-const VERSION = 'v34';
+const VERSION = 'v35';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'scan.js', 'phash.js', 'dex.js', 'alerts.js', 'pokedex.json', 'sync.js', 'social.js', 'manifest.webmanifest', 'icons/icon.svg'];
 
 self.addEventListener('install', (e) => {
@@ -49,15 +49,19 @@ async function checkAlerts() {
   let usd = 0.92;
   try { usd = (await (await fetch('data/meta.json', { cache: 'no-cache' })).json()).usdToEur || usd; } catch {}
   const prices = new Map();
-  for (const key of [...new Set(cards.map((c) => c.source))]) {
-    if (!key || key === 'manual') continue;
+  // chinois simplifié : la cote est celle de la carte équivalente (c.est)
+  const keyOf = (c) => c.est?.key ?? c.source;
+  const refOf = (c) => c.est?.refId ?? c.refId;
+  const variantOf = (c) => c.est?.variant ?? c.variant;
+  for (const key of [...new Set(cards.map(keyOf))]) {
+    if (!key || key === 'manual' || key === 'pokemon-cs') continue;
     try {
       const idx = await (await fetch(`data/${key}.json`)).json();
       const cur = idx.currency ?? (EUR_SOURCES.includes(key) ? 'EUR' : 'USD');
       const byId = new Map(idx.cards.map((r) => [r[0], r[5]]));
-      for (const c of cards.filter((x) => x.source === key)) {
-        const pm = byId.get(c.refId);
-        const v = pm && (pm[c.variant] ?? pm.normal ?? pm.holo ?? Object.values(pm)[0]);
+      for (const c of cards.filter((x) => keyOf(x) === key)) {
+        const pm = byId.get(refOf(c));
+        const v = pm && (pm[variantOf(c)] ?? pm.normal ?? pm.holo ?? Object.values(pm)[0]);
         if (typeof v === 'number') prices.set(c.uid, cur === 'USD' ? v * usd : v);
       }
     } catch {}
