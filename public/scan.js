@@ -399,7 +399,7 @@ export async function readCjkName(src, rect, prefer = 'jpn') {
   const zones = rect
     ? [{ rect, y0: 0.02, y1: 0.13, x0: 0.04, x1: 0.78, targetW: 1000 }, { rect, y0: 0, y1: 0.2, targetW: 1200 }]
     : [{ y0: 0.05, y1: 0.5, targetW: 1400 }];
-  const order = prefer === 'chi_tra' ? ['chi_tra', 'jpn'] : ['jpn', 'chi_tra'];
+  const order = prefer === 'chi_sim' ? ['chi_sim', 'jpn'] : prefer === 'chi_tra' ? ['chi_tra', 'jpn'] : ['jpn', 'chi_tra'];
   let out = '';
   for (const lang of order) {
     const w = await cjkWorker(lang);
@@ -516,7 +516,8 @@ export async function scanCard(file, onProgress) {
   for (const { crop, psm } of slab ? passes.slice(0, 4) : passes) {
     text += `\n${await readZone(worker, prepare(bmp, crop), psm, crop.adaptive)}`;
     const found = parseNumbers(text);
-    if (found.pokemon.length || found.codes.length || found.promos.length) return { ...found, text, thumb, slab, ...(found.promos.length && !found.pokemon.length && !found.codes.length ? { photo: bmp, rect: card ?? undefined } : {}) };
+    // la photo reste jointe : illustration et nom chinois servent si le numéro ne mène à aucune carte
+    if (found.pokemon.length || found.codes.length || found.promos.length) return { ...found, text, thumb, slab, photo: bmp, rect: card ?? undefined };
   }
   return { ...parseNumbers(text), text, thumb, photo: bmp, rect: card ?? undefined, live: !!card, slab };
 }
