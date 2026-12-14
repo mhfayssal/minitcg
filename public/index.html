@@ -54,6 +54,7 @@
         <div><span id="f-gain">—</span><small>plus-value</small></div>
       </div>
       <button type="button" id="sold-fact" class="sold-fact hidden"></button>
+      <div class="panel alerts-panel hidden" id="alerts"></div>
       <button type="button" class="ev-cta" data-ev="1"><span><strong>Quels boosters valent le coup ?</strong><small>Rentabilité des extensions Pokémon, d’après les cotes du jour</small></span><span aria-hidden="true">›</span></button>
 
       <div class="panel">
@@ -72,7 +73,8 @@
     <section id="view-binder" class="view" aria-labelledby="binder-title">
       <header class="page-head">
         <h1 id="binder-title">Classeur</h1>
-        <button id="layout-toggle" class="icon-btn" aria-label="Changer l'affichage">▦</button>
+        <span class="head-tools"><button id="select-toggle" class="sel-toggle">Sélectionner</button>
+        <button id="layout-toggle" class="icon-btn" aria-label="Changer l'affichage">▦</button></span>
       </header>
       <div class="seg binder-mode" id="binder-mode" role="tablist" aria-label="Affichage du classeur">
         <button data-m="cards" class="on">Cartes</button><button data-m="sets">Collections</button><button data-m="binders">Classeurs</button><button data-m="sold">Vendues</button>
@@ -89,6 +91,7 @@
         </select>
       </div>
       <div id="binder" class="binder"></div>
+      <div id="sel-bar" class="sel-bar hidden" role="toolbar" aria-label="Cartes sélectionnées"></div>
     </section>
 
     <!-- AJOUT -->
@@ -170,6 +173,10 @@
         <p id="data-info" class="hint"></p>
         <button id="refresh" class="btn wide">Mettre à jour les cotes</button>
         <p id="refresh-status" class="hint"></p>
+      </div>
+      <div class="panel">
+        <h2>Alertes de prix</h2>
+        <div id="alerts-settings" class="alerts-settings"></div>
       </div>
       <div class="panel">
         <h2>Sauvegarde</h2>

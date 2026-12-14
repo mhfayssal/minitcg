@@ -4,6 +4,8 @@ import { buildIndex, searchIndex, isSure, MAYBE_D } from './phash.js';
 import { createSync, publicCard } from './sync.js';
 import * as social from './social.js';
 import { makeDex, GEN_LABELS } from './dex.js';
+import './alerts.js';
+const { computeAlerts, alertText } = globalThis.ClasseurAlerts;
 
 // ---------- Stockage ----------
 const dbp = new Promise((res, rej) => {
@@ -288,6 +290,35 @@ function periodPoints() {
   return before ? [before, ...inRange] : inRange;
 }
 
+// ---------- Alertes de prix ----------
+const alertOpts = () => ({ ...globalThis.ClasseurAlerts.DEFAULTS, ...(prefs.alerts ?? {}) });
+let alertsDismissed = new Set((await load('alertsDismissed')) ?? []);
+function currentAlerts() {
+  const o = alertOpts();
+  if (!o.wish && !o.moves) return [];
+  return computeAlerts(collection, unitEur, o).filter((a) => !alertsDismissed.has(a.key));
+}
+async function renderAlerts() {
+  const box = $('#alerts');
+  const list = currentAlerts();
+  box.classList.toggle('hidden', !list.length);
+  if (!list.length) return;
+  box.innerHTML = `<h2>Alertes de prix</h2><ul class="rows">${list.slice(0, 6).map((a) => {
+    const c = collection.find((x) => x.uid === a.uid);
+    return `<li data-uid="${a.uid}">
+      ${c?.img ? `<img class="thumb" src="${esc(c.img)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
+      <div class="meta"><div class="name">${esc(a.name)}</div><div class="sub">${a.kind === 'target' ? `Objectif ${eur(a.target)}` : `${eur(a.from)} il y a 7 j`}</div></div>
+      <div class="amt">${eur(a.price)}<small class="${a.kind === 'down' ? 'down' : 'up'}">${a.kind === 'target' ? 'atteint' : pct(a.rel)}</small></div>
+      <button class="icon-btn alert-x" data-dismiss="${esc(a.key)}" aria-label="Masquer cette alerte">✕</button>
+    </li>`;
+  }).join('')}</ul>${list.length > 6 ? `<p class="hint">Et ${list.length - 6} autres.</p>` : ''}`;
+  // vues dans l'appli : pas de notification pour celles-ci
+  const seen = new Set((await load('alertsSeen')) ?? []);
+  const before = seen.size;
+  list.forEach((a) => seen.add(a.key));
+  if (seen.size !== before) save('alertsSeen', [...seen].slice(-500));
+}
+
 // ---------- Accueil ----------
 function renderHome() {
   const mine = owned();
@@ -324,6 +355,8 @@ function renderHome() {
     $('#sold-fact').innerHTML = `<span>${sales.n} vente${sales.n > 1 ? 's' : ''} · ${eur(sales.net)} encaissés</span>
       ${sales.known ? `<b class="${sales.profit >= 0 ? 'up' : 'down'}">${eur(sales.profit, true)} réalisés</b>` : ''}`;
   }
+
+  renderAlerts();
 
   const byGame = GAMES.map((g) => ({ g, v: mine.filter((c) => (c.game || 'Autre') === g).reduce((s, c) => s + lineEur(c), 0), n: mine.filter((c) => (c.game || 'Autre') === g).length }))
     .filter((x) => x.n);
@@ -453,20 +486,46 @@ function bindScrub() {
   wrap.addEventListener('pointercancel', end);
 }
 
+// ---------- Listes perso (à vendre, à échanger, pour ma fille…) ----------
+const DEFAULT_TAGS = ['À vendre', 'À échanger'];
+function allTags() {
+  const seen = new Set();
+  for (const t of [...DEFAULT_TAGS, ...(prefs.tagNames ?? []), ...collection.flatMap((c) => c.tags ?? [])]) if (t && !seen.has(t)) seen.add(t);
+  return [...seen];
+}
+const hasTag = (c, t) => (c.tags ?? []).includes(t);
+function setTag(c, t, on) {
+  const tags = new Set(c.tags ?? []);
+  if (on) tags.add(t); else tags.delete(t);
+  c.tags = [...tags];
+  if (!c.tags.length) delete c.tags;
+  c.updatedAt = Date.now();
+}
+function rememberTag(t) {
+  if (!allTags().includes(t)) { prefs.tagNames = [...(prefs.tagNames ?? []), t]; savePrefs(); }
+}
+const cleanTag = (t) => String(t ?? '').replace(/\s+/g, ' ').trim().slice(0, 30);
+// Sélection de plusieurs cartes dans le classeur
+const selection = { on: false, uids: new Set() };
+
 // ---------- Classeur ----------
 function renderBinder() {
   $('#sort').hidden = prefs.binderMode === 'binders';
+  if (prefs.binderMode !== 'cards' && prefs.binderMode) { selection.on = false; selection.uids.clear(); renderSelBar(); }
+  $('#select-toggle').hidden = !!prefs.binderMode && prefs.binderMode !== 'cards';
   if (prefs.binderMode === 'binders') return renderBinders();
   if (prefs.binderMode === 'sets') return renderSets();
   if (prefs.binderMode === 'sold') return renderSold();
   const mine = owned();
-  const games = ['Tous', ...GAMES.filter((g) => mine.some((c) => (c.game || 'Autre') === g)), ...(mine.some(isGraded) ? ['Gradées'] : []), ...(mine.some(isSealed) ? ['Scellé'] : [])];
+  const games = ['Tous', ...GAMES.filter((g) => mine.some((c) => (c.game || 'Autre') === g)), ...(mine.some(isGraded) ? ['Gradées'] : []), ...(mine.some(isSealed) ? ['Scellé'] : []),
+    ...allTags().filter((t) => mine.some((c) => hasTag(c, t))).map((t) => `tag:${t}`)];
   if (!games.includes(gameFilter)) gameFilter = 'Tous';
-  $('#filters').innerHTML = games.map((g) => `<button data-g="${esc(g)}" class="${g === gameFilter ? 'on' : ''}">${esc(g)}</button>`).join('');
+  $('#filters').innerHTML = games.map((g) => `<button data-g="${esc(g)}" class="${g === gameFilter ? 'on' : ''} ${g.startsWith('tag:') ? 'tag-chip' : ''}">${esc(g.replace(/^tag:/, ''))}</button>`).join('');
 
   const q = norm($('#filter-text').value).split(/\s+/).filter(Boolean);
-  const items = mine.filter((c) => (gameFilter === 'Tous' || (gameFilter === 'Gradées' ? isGraded(c) : gameFilter === 'Scellé' ? isSealed(c) : (c.game || 'Autre') === gameFilter))
-    && q.every((t) => norm(`${c.name} ${c.set} ${c.number} ${c.lang} ${isGraded(c) ? gradeText(c) : ''}`).includes(t)));
+  const items = mine.filter((c) => (gameFilter === 'Tous' || (gameFilter.startsWith('tag:') ? hasTag(c, gameFilter.slice(4)) : gameFilter === 'Gradées' ? isGraded(c) : gameFilter === 'Scellé' ? isSealed(c) : (c.game || 'Autre') === gameFilter))
+    && q.every((t) => norm(`${c.name} ${c.set} ${c.number} ${c.lang} ${isGraded(c) ? gradeText(c) : ''} ${(c.tags ?? []).join(' ')}`).includes(t)));
+  renderSelBar();
   const sort = $('#sort').value;
   const by = {
     name: (a, b) => a.name.localeCompare(b.name),
@@ -488,9 +547,9 @@ function renderBinder() {
   }
   if (list) {
     binder.innerHTML = `<div class="binder-page"><ul class="rows">${items.map((c) => `
-      <li data-uid="${c.uid}">
+      <li data-uid="${c.uid}" class="${selection.uids.has(c.uid) ? 'selected' : ''}">
         ${c.img ? `<img class="thumb" src="${esc(c.img)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
-        <div class="meta"><div class="name">${esc(c.name)}${c.qty > 1 ? ` <span class="hint">×${c.qty}</span>` : ''}</div>
+        <div class="meta"><div class="name">${esc(c.name)}${c.qty > 1 ? ` <span class="hint">×${c.qty}</span>` : ''}${(c.tags ?? []).map((t) => ` <span class="tag-pill">${esc(t)}</span>`).join('')}</div>
         <div class="sub">${esc(c.set)} ${esc(c.number ?? '')} · ${esc(c.lang)} · ${isGraded(c) ? `<b class="grade-chip">${esc(gradeText(c))}</b>` : esc(c.condition)}</div></div>
         <div class="amt">${unitEur(c) ? eur(lineEur(c)) : '—'}${gainOf(c) != null ? `<small class="${gainOf(c) >= 0 ? 'up' : 'down'}">${eur(gainOf(c), true)}</small>` : ''}</div>
       </li>`).join('')}</ul></div>`;
@@ -502,9 +561,9 @@ function renderBinder() {
     <div class="binder-page">
       ${pages.length > 1 ? `<p>Page ${p + 1} sur ${pages.length}</p>` : ''}
       <div class="pockets">${page.map((c) => `
-        <button class="pocket" data-uid="${c.uid}" aria-label="${esc(c.name)}">
+        <button class="pocket ${selection.uids.has(c.uid) ? 'selected' : ''}" data-uid="${c.uid}" aria-label="${esc(c.name)}" ${selection.on ? `aria-pressed="${selection.uids.has(c.uid)}"` : ''}>
           ${cardEl(c, { holo: unitEur(c) >= HOLO_FROM })}
-          ${c.qty > 1 ? `<span class="qty">×${c.qty}</span>` : ''}
+          ${c.qty > 1 ? `<span class="qty">×${c.qty}</span>` : c.tags?.length ? `<span class="qty tagged">${esc(c.tags[0])}${c.tags.length > 1 ? ` +${c.tags.length - 1}` : ''}</span>` : ''}
           ${unitEur(c) ? `<span class="tag">${eur(lineEur(c))}</span>` : ''}
         </button>`).join('')}</div>
     </div>`).join('');
@@ -875,7 +934,7 @@ async function renderBinderDetail(b) {
   const missVal = b.kind === 'master' ? slots.filter((s) => !s.card).reduce((a, s) => a + rowPrice(b.source, s.row), 0) : 0;
   box.innerHTML = `
     <div class="set-head bdr-head" style="--cover:${esc(b.color || BINDER_COLORS[3])}">
-      <div class="bdr-top"><button class="back-link" data-bback="1">← Classeurs</button><button class="back-link" data-bedit="1">Modifier</button></div>
+      <div class="bdr-top"><button class="back-link" data-bback="1">← Classeurs</button><span><button class="back-link" data-bshare="1">Partager</button><button class="back-link" data-bedit="1">Modifier</button></span></div>
       <h2>${esc(b.name)}</h2>
       <span class="hint">${esc(binderSubtitle(b))} · pages ${esc(b.grid || '3×3')}</span>
       ${st.total ? `<div class="progress ${done ? 'done' : ''}"><i style="width:${Math.max(2, Math.round(st.pct * 100))}%"></i></div>` : ''}
@@ -891,6 +950,155 @@ async function renderBinderDetail(b) {
       <button data-bf="missing" class="${binderUI.filter === 'missing' ? 'on' : ''}">Manquants</button></div>` : '<p class="hint">Touche une pochette vide pour y ranger une carte.</p>'}
     ${b.kind === 'dex' && !b.gen && !flat ? `<div class="chips gen-jump">${GEN_LABELS.map((g, i) => `<button data-gen="${i + 1}">${i + 1}</button>`).join('')}</div>` : ''}
     ${pagesHTML}`;
+}
+
+
+// --- Partager un classeur en image (page au choix) ---
+function binderPages(b, slots, per) {
+  const groups = [];
+  if (b.kind === 'dex' && !b.gen) {
+    for (const s of slots) {
+      if (!groups.length || groups.at(-1).gen !== s.gen) groups.push({ gen: s.gen, items: [] });
+      groups.at(-1).items.push(s);
+    }
+  } else groups.push({ items: slots });
+  const pages = [];
+  for (const g of groups) for (let i = 0; i < g.items.length; i += per) pages.push({ gen: g.gen, items: g.items.slice(i, i + per) });
+  return pages;
+}
+const imgCache = new Map();
+function loadImg(src) {
+  if (!src) return Promise.resolve(null);
+  if (!imgCache.has(src)) {
+    imgCache.set(src, new Promise((res) => {
+      const im = new Image();
+      if (!src.startsWith('data:') && !src.startsWith('blob:')) im.crossOrigin = 'anonymous';
+      im.onload = () => res(im);
+      im.onerror = () => res(null); // pas d'en-tête CORS : la carte sera dessinée sans image
+      im.src = src;
+    }));
+  }
+  return imgCache.get(src);
+}
+function wrapText(ctx, text, x, y, maxW, lineH, maxLines) {
+  const words = String(text).split(/\s+/);
+  let line = '', n = 0;
+  for (let i = 0; i < words.length; i++) {
+    const t = line ? `${line} ${words[i]}` : words[i];
+    if (ctx.measureText(t).width > maxW && line) {
+      if (++n >= maxLines) { ctx.fillText(`${line}…`, x, y); return; }
+      ctx.fillText(line, x, y); y += lineH; line = words[i];
+    } else line = t;
+  }
+  ctx.fillText(line, x, y);
+}
+async function drawBinderImage(b, slots, pageIdx) {
+  const [cols, rowsN] = GRIDS[b.grid] ?? GRIDS['3×3'];
+  const pages = binderPages(b, slots, cols * rowsN);
+  const page = pages[pageIdx] ?? pages[0] ?? { items: [] };
+  const dex = b.kind === 'free' ? null : await loadDex();
+  const st = binderStats(b, slots);
+  const W = 1080, H = 1350, F = '"Bricolage Grotesque", system-ui, sans-serif';
+  await Promise.all(['800 60px', '600 32px', '500 28px'].map((f) => document.fonts?.load(`${f} "Bricolage Grotesque"`).catch(() => {})));
+  const can = document.createElement('canvas'); can.width = W; can.height = H;
+  const ctx = can.getContext('2d');
+  // fond
+  ctx.fillStyle = '#17152a'; ctx.fillRect(0, 0, W, H);
+  const glow = ctx.createRadialGradient(W / 2, -120, 40, W / 2, -120, 900);
+  glow.addColorStop(0, '#2d2858'); glow.addColorStop(1, 'rgba(23,21,42,0)');
+  ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
+  const cover = b.color || BINDER_COLORS[3];
+  // en-tête : tranche du classeur + titre
+  ctx.fillStyle = cover; ctx.beginPath(); ctx.roundRect(60, 64, 16, 150, 8); ctx.fill();
+  ctx.fillStyle = '#efeaf8'; ctx.font = `800 60px ${F}`; ctx.textBaseline = 'alphabetic';
+  wrapText(ctx, b.name, 104, 122, W - 164, 64, 1);
+  ctx.fillStyle = '#9d97b8'; ctx.font = `500 30px ${F}`;
+  ctx.fillText(`${binderSubtitle(b)}${pages.length > 1 ? ` · page ${pageIdx + 1} sur ${pages.length}` : ''}`, 104, 170, W - 164);
+  // progression
+  const barY = 196;
+  if (st.total) {
+    ctx.fillStyle = '#2b2747'; ctx.beginPath(); ctx.roundRect(104, barY, W - 164, 16, 8); ctx.fill();
+    const g = ctx.createLinearGradient(104, 0, W - 60, 0);
+    [['0', '#8ee8dc'], ['.4', '#b9a2ff'], ['.68', '#ffbfdc'], ['1', '#ffe6a3']].forEach(([o, c]) => g.addColorStop(Number(o), c));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(104, barY, Math.max(16, (W - 164) * st.pct), 16, 8); ctx.fill();
+  }
+  ctx.fillStyle = '#efeaf8'; ctx.font = `600 34px ${F}`;
+  ctx.fillText(st.total ? `${st.have} / ${st.total} · ${Math.round(st.pct * 100)} %` : `${st.have} carte${st.have > 1 ? 's' : ''}`, 104, barY + 64);
+  ctx.textAlign = 'right'; ctx.fillText(eur(st.value), W - 60, barY + 64); ctx.textAlign = 'left';
+  // la page du classeur
+  const top = barY + 100, bottom = H - 90, pad = 26, gap = cols > 3 ? 14 : 18;
+  const areaW = W - 120 - pad * 2, areaH = bottom - top - pad * 2;
+  const cw = Math.min((areaW - gap * (cols - 1)) / cols, ((areaH - gap * (rowsN - 1)) / rowsN) * 63 / 88);
+  const ch = cw * 88 / 63;
+  const gridW = cols * cw + (cols - 1) * gap, gridH = rowsN * ch + (rowsN - 1) * gap;
+  const px = (W - gridW) / 2 - pad, py = top;
+  ctx.fillStyle = '#211e38'; ctx.beginPath(); ctx.roundRect(px, py, gridW + pad * 2, gridH + pad * 2, 28); ctx.fill();
+  ctx.strokeStyle = 'rgba(239,234,248,.09)'; ctx.lineWidth = 2; ctx.stroke();
+  const imgs = await Promise.all(page.items.map((s) => loadImg(s.card?.img || (s.species ? sprite(s.species.id) : s.row ? rowFromIndex(b.source, s.row).img : ''))));
+  for (let i = 0; i < cols * rowsN; i++) {
+    const s = page.items[i];
+    const x = px + pad + (i % cols) * (cw + gap), y = py + pad + Math.floor(i / cols) * (ch + gap);
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(x, y, cw, ch, cw * 0.06); ctx.clip();
+    ctx.fillStyle = '#17152a'; ctx.fillRect(x, y, cw, ch);
+    const im = imgs[i];
+    if (s?.card) {
+      if (im) { const k = Math.max(cw / im.width, ch / im.height); ctx.drawImage(im, x + (cw - im.width * k) / 2, y + (ch - im.height * k) / 2, im.width * k, im.height * k); }
+      else { ctx.fillStyle = '#2b2747'; ctx.fillRect(x, y, cw, ch); ctx.fillStyle = '#efeaf8'; ctx.font = `600 ${Math.round(cw * 0.1)}px ${F}`; ctx.textAlign = 'center'; wrapText(ctx, s.card.name, x + cw / 2, y + ch / 2, cw * 0.85, cw * 0.12, 3); ctx.textAlign = 'left'; }
+    } else if (s?.species) {
+      if (im) { ctx.globalAlpha = 0.16; ctx.filter = 'brightness(0) invert(1)'; ctx.imageSmoothingEnabled = false; const sz = cw * 0.8; ctx.drawImage(im, x + (cw - sz) / 2, y + ch * 0.12, sz, sz); ctx.filter = 'none'; ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; }
+      ctx.textAlign = 'center'; ctx.fillStyle = '#9d97b8';
+      ctx.font = `800 ${Math.round(cw * 0.12)}px ${F}`; ctx.fillText(dexNo(s.species.id), x + cw / 2, y + ch * 0.74);
+      ctx.font = `500 ${Math.round(cw * 0.09)}px ${F}`; wrapText(ctx, dex.label(s.species, b.lang === 'all' ? 'FR' : b.lang), x + cw / 2, y + ch * 0.86, cw * 0.88, cw * 0.1, 2);
+      ctx.textAlign = 'left';
+    } else if (s?.row) {
+      if (im) { ctx.globalAlpha = 0.25; ctx.filter = 'grayscale(1)'; const k = Math.max(cw / im.width, ch / im.height); ctx.drawImage(im, x + (cw - im.width * k) / 2, y + (ch - im.height * k) / 2, im.width * k, im.height * k); ctx.filter = 'none'; ctx.globalAlpha = 1; }
+      ctx.textAlign = 'center'; ctx.fillStyle = '#efeaf8'; ctx.font = `800 ${Math.round(cw * 0.13)}px ${F}`;
+      ctx.fillText(String(s.row[3]).split('/')[0], x + cw / 2, y + ch / 2); ctx.textAlign = 'left';
+    } else {
+      ctx.setLineDash([10, 8]); ctx.strokeStyle = 'rgba(239,234,248,.16)'; ctx.lineWidth = 3; ctx.strokeRect(x + 2, y + 2, cw - 4, ch - 4); ctx.setLineDash([]);
+    }
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(255,255,255,.06)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(x, y, cw, ch, cw * 0.06); ctx.stroke();
+  }
+  // pied
+  ctx.fillStyle = '#9d97b8'; ctx.font = `500 26px ${F}`; ctx.textAlign = 'center';
+  ctx.fillText(page.gen ? `Génération ${page.gen} · ${GEN_LABELS[page.gen - 1]} · fait avec Classeur` : 'Fait avec Classeur', W / 2, H - 40);
+  return new Promise((res) => can.toBlob(res, 'image/png'));
+}
+async function openBinderShare(b, slots) {
+  const [cols, rowsN] = GRIDS[b.grid] ?? GRIDS['3×3'];
+  const pages = binderPages(b, slots, cols * rowsN);
+  // par défaut : la page la plus remplie
+  let cur = pages.reduce((best, p, i) => (p.items.filter((s) => s.card).length > pages[best].items.filter((s) => s.card).length ? i : best), 0);
+  let blob = null, url = null;
+  const sheet = $('#sheet');
+  const draw = async () => {
+    $('#share-prev').classList.add('loading');
+    $('#share-page').textContent = pages.length > 1 ? `Page ${cur + 1} sur ${pages.length}` : '';
+    blob = await drawBinderImage(b, slots, cur);
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(blob);
+    $('#share-prev').src = url;
+    $('#share-prev').classList.remove('loading');
+  };
+  $('#sheet-body').innerHTML = `<div class="sheet-inner bdr-share"><div class="grabber"></div>
+    <h2>Partager ce classeur</h2>
+    <img id="share-prev" class="share-prev loading" alt="Aperçu de l’image partagée">
+    ${pages.length > 1 ? `<div class="share-nav"><button class="icon-btn" data-nav="-1" aria-label="Page précédente">‹</button><span id="share-page"></span><button class="icon-btn" data-nav="1" aria-label="Page suivante">›</button></div>` : '<span id="share-page" hidden></span>'}
+    <div class="sheet-actions"><button class="btn foil wide" data-act="send">Partager l’image</button></div></div>`;
+  sheet.onclick = async (e) => {
+    if (e.target === sheet) return sheet.close();
+    const n = e.target.closest('[data-nav]');
+    if (n) { cur = (cur + Number(n.dataset.nav) + pages.length) % pages.length; return draw(); }
+    if (e.target.closest('[data-act=send]') && blob) {
+      const name = `${b.name.replace(/[^\p{L}\p{N} _.-]/gu, '').trim() || 'classeur'} - page ${cur + 1}.png`;
+      await deliverFile(blob, name);
+    }
+  };
+  sheet.addEventListener('close', () => { if (url) URL.revokeObjectURL(url); }, { once: true });
+  sheet.showModal();
+  draw();
 }
 
 // --- Création / modification ---
@@ -1213,6 +1421,7 @@ function openSheet(c) {
           : `<div><span class="${gain == null ? '' : gain >= 0 ? 'up' : 'down'}">${gain == null ? '—' : eur(gain, true)}</span><small>plus-value</small></div>`}
       </div>
       ${gradedNote(c)}
+      ${!wish ? `<div class="tag-row" id="sheet-tags">${tagChips(c)}</div>` : ''}
       ${pts.length >= 2 ? '<svg class="mini-chart" viewBox="0 0 340 70" preserveAspectRatio="none"></svg>' : ''}
       <div class="market" id="sheet-market" hidden></div>
       <div class="sheet-actions">
@@ -1231,6 +1440,14 @@ function openSheet(c) {
   sheet.onclick = async (e) => {
     if (e.target === sheet) return sheet.close();
     const act = e.target.closest('[data-act]')?.dataset.act;
+    const tg = e.target.closest('[data-tag]');
+    if (tg) { setTag(c, tg.dataset.tag, !hasTag(c, tg.dataset.tag)); buzz(); await persist(); $('#sheet-tags').innerHTML = tagChips(c); renderBinder(); return; }
+    if (e.target.closest('[data-newtag]')) {
+      $('#sheet-tags').innerHTML = `<form class="tag-new" id="tag-new"><input name="t" maxlength="30" placeholder="Ex. Pour ma fille" autocomplete="off" aria-label="Nom de la liste"><button class="btn small">Ajouter</button></form>`;
+      const f = $('#tag-new'); f.t.focus();
+      f.onsubmit = async (ev) => { ev.preventDefault(); const t = cleanTag(f.t.value); if (t) { rememberTag(t); setTag(c, t, true); await persist(); renderBinder(); } $('#sheet-tags').innerHTML = tagChips(c); };
+      return;
+    }
     if (act === 'edit') { sheet.close(); openForm({ card: c, isNew: false }); }
     if (act === 'sell') { sheet.close(); openSaleForm(c); }
     if (act === 'more') { c.qty = (c.qty || 1) + 1; buzz(); await persist(); await snapshot(); renderAll(); openSheet(c); toast(`${c.qty} exemplaires`); }
@@ -1245,6 +1462,48 @@ function openSheet(c) {
     }
   };
   if (!sheet.open) sheet.showModal();
+}
+
+function tagChips(c) {
+  return `<span class="tag-label">Listes</span>${allTags().map((t) => `<button type="button" data-tag="${esc(t)}" class="${hasTag(c, t) ? 'on' : ''}" aria-pressed="${hasTag(c, t)}">${esc(t)}</button>`).join('')}<button type="button" data-newtag="1" class="add">+ Nouvelle</button>`;
+}
+
+// --- barre de sélection multiple ---
+function renderSelBar() {
+  const bar = $('#sel-bar');
+  bar.classList.toggle('hidden', !selection.on);
+  $('#select-toggle').textContent = selection.on ? 'Terminé' : 'Sélectionner';
+  $('#select-toggle').classList.toggle('on', selection.on);
+  if (!selection.on) return;
+  const n = selection.uids.size;
+  bar.innerHTML = `<span>${n ? `${n} carte${n > 1 ? 's' : ''}` : 'Touche des cartes'}</span>
+    <button class="btn small" data-sel="add" ${n ? '' : 'disabled'}>Ajouter à une liste</button>
+    <button class="btn ghost small" data-sel="remove" ${n && [...selection.uids].some((u) => collection.find((c) => c.uid === u)?.tags?.length) ? '' : 'disabled'}>Retirer</button>`;
+}
+function openBulkTags(remove) {
+  const cards = collection.filter((c) => selection.uids.has(c.uid));
+  const tags = remove ? allTags().filter((t) => cards.some((c) => hasTag(c, t))) : allTags();
+  $('#sheet-body').innerHTML = `<div class="sheet-inner"><div class="grabber"></div>
+    <h2>${remove ? 'Retirer de la liste' : 'Ajouter à une liste'}</h2>
+    <p class="hint">${cards.length} carte${cards.length > 1 ? 's' : ''} sélectionnée${cards.length > 1 ? 's' : ''}</p>
+    <div class="tag-row big">${tags.map((t) => `<button type="button" data-bt="${esc(t)}">${esc(t)} <small>${cards.filter((c) => hasTag(c, t)).length}/${cards.length}</small></button>`).join('')}</div>
+    ${remove ? '' : `<form class="tag-new" id="bulk-new"><input name="t" maxlength="30" placeholder="Nouvelle liste, ex. Pour ma fille" autocomplete="off" aria-label="Nom de la nouvelle liste"><button class="btn small">Créer</button></form>`}
+  </div>`;
+  const apply = async (t) => {
+    t = cleanTag(t); if (!t) return;
+    if (!remove) rememberTag(t);
+    cards.forEach((c) => setTag(c, t, !remove));
+    await persist();
+    $('#sheet').close();
+    toast(remove ? `Retirées de « ${t} »` : `${cards.length} carte${cards.length > 1 ? 's' : ''} dans « ${t} »`);
+    selection.on = false; selection.uids.clear();
+    renderBinder();
+  };
+  const sheet = $('#sheet');
+  sheet.onclick = (e) => { if (e.target === sheet) return sheet.close(); const b = e.target.closest('[data-bt]'); if (b) apply(b.dataset.bt); };
+  const f = $('#bulk-new');
+  if (f) f.onsubmit = (e) => { e.preventDefault(); apply(f.t.value); };
+  sheet.showModal();
 }
 
 function openSoldSheet(c) {
@@ -1964,6 +2223,56 @@ function closeScanner() {
   if ($('#scanner').open) $('#scanner').close();
 }
 
+// ---------- Réglages des alertes ----------
+async function bgSyncState() {
+  if (!('serviceWorker' in navigator) || !('Notification' in window)) return 'none';
+  const reg = await navigator.serviceWorker.ready.catch(() => null);
+  if (!reg || !('periodicSync' in reg)) return 'none';
+  if (Notification.permission === 'denied') return 'denied';
+  if (!alertOpts().notify || Notification.permission !== 'granted') return 'off';
+  const tags = await reg.periodicSync.getTags().catch(() => []);
+  return tags.includes('price-alerts') ? 'on' : 'blocked';
+}
+async function renderAlertSettings() {
+  const o = alertOpts();
+  const st = await bgSyncState();
+  const msg = {
+    none: 'Ce navigateur ne vérifie pas en arrière-plan (iPhone notamment) : les alertes s’affichent sur l’accueil quand tu ouvres l’appli.',
+    denied: 'Les notifications sont bloquées pour Classeur dans les réglages du téléphone. Les alertes restent visibles sur l’accueil.',
+    off: 'Les alertes s’affichent sur l’accueil. Tu peux aussi être prévenu sans ouvrir l’appli.',
+    on: 'Activées : une vérification par jour, après la mise à jour des cotes du soir.',
+    blocked: 'Chrome n’autorise la vérification en arrière-plan que pour l’appli installée et utilisée régulièrement. Installe-la sur l’écran d’accueil ; en attendant, les alertes s’affichent à l’ouverture.',
+  }[st];
+  $('#alerts-settings').innerHTML = `
+    <label class="switch"><span><strong>Objectif de wishlist atteint</strong><br><span class="hint">Quand une carte passe sous le prix que tu as fixé</span></span>
+      <input type="checkbox" data-al="wish" ${o.wish ? 'checked' : ''}></label>
+    <label class="switch"><span><strong>Carte qui bouge</strong><br><span class="hint">Hausse ou baisse sur 7 jours, d’au moins 2 €</span></span>
+      <input type="checkbox" data-al="moves" ${o.moves ? 'checked' : ''}></label>
+    <div class="chips ${o.moves ? '' : 'hidden'}" id="al-threshold">${[10, 20, 30, 50].map((t) => `<button type="button" data-th="${t}" class="${o.threshold === t ? 'on' : ''}">${t} %</button>`).join('')}</div>
+    ${st !== 'none' ? `<label class="switch"><span><strong>Me prévenir sans ouvrir l’appli</strong><br><span class="hint">Notification sur ce téléphone</span></span>
+      <input type="checkbox" data-al="notify" ${o.notify && st !== 'denied' ? 'checked' : ''} ${st === 'denied' ? 'disabled' : ''}></label>` : ''}
+    <p class="hint small">${msg}</p>`;
+}
+async function setAlertOpt(k, v) {
+  prefs.alerts = { ...alertOpts(), [k]: v };
+  if (k === 'notify' && v) {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { prefs.alerts.notify = false; toast('Notifications refusées'); }
+    else {
+      const reg = await navigator.serviceWorker.ready;
+      try { await reg.periodicSync.register('price-alerts', { minInterval: 12 * 3600e3 }); } catch {}
+      toast('Alertes activées');
+    }
+  }
+  if (k === 'notify' && !v) {
+    const reg = await navigator.serviceWorker.ready.catch(() => null);
+    await reg?.periodicSync?.unregister('price-alerts').catch(() => {});
+  }
+  savePrefs();
+  renderAlertSettings();
+  renderAlerts();
+}
+
 // ---------- Export / import ----------
 async function deliverFile(blob, name) {
   const file = new File([blob], name, { type: blob.type });
@@ -1989,7 +2298,7 @@ function exportCsv() {
   const cell = (v) => { const t = String(v ?? ''); return /[";\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
   const head = ['Nom', 'Jeu', 'Extension', 'Numéro', 'Langue', 'Rareté', 'État', 'Gradation', 'Quantité', 'Liste',
     'Cote unitaire (€)', 'Valeur (€)', 'Prix d’achat unitaire (€)', 'Plus-value (€)', 'Ajoutée le',
-    'Vendue le', 'Prix de vente unitaire (€)', 'Frais (€)', 'Encaissé (€)', 'Bénéfice (€)', 'Vendue sur', 'Catalogue'];
+    'Vendue le', 'Prix de vente unitaire (€)', 'Frais (€)', 'Encaissé (€)', 'Bénéfice (€)', 'Vendue sur', 'Catalogue', 'Listes'];
   const order = { undefined: 0, wish: 1, sold: 2 };
   const rows = [...collection].sort((a, b) => (order[a.list] ?? 0) - (order[b.list] ?? 0) || lineEur(b) - lineEur(a)).map((c) => {
     const sold = c.list === 'sold';
@@ -1997,7 +2306,7 @@ function exportCsv() {
       c.qty || 1, LIST_LABEL[c.list] ?? 'Classeur',
       num(unitEur(c) || null), num(sold ? null : lineEur(c) || null), num(c.buyPrice), num(sold ? null : gainOf(c)), day(c.addedAt),
       sold ? day(c.sale?.date) : '', sold ? num(c.sale?.price) : '', sold ? num(c.sale?.fees) : '', sold ? num(saleNet(c)) : '', sold ? num(saleProfit(c)) : '', sold ? c.sale?.where ?? '' : '',
-      SOURCES[c.source]?.label ?? (c.source === 'manual' ? 'Saisie à la main' : c.source ?? '')].map(cell).join(';');
+      SOURCES[c.source]?.label ?? (c.source === 'manual' ? 'Saisie à la main' : c.source ?? ''), (c.tags ?? []).join(', ')].map(cell).join(';');
   });
   const blob = new Blob(['﻿' + [head.map(cell).join(';'), ...rows].join('\r\n')], { type: 'text/csv;charset=utf-8' });
   return deliverFile(blob, `classeur-${today()}.csv`);
@@ -2357,7 +2666,8 @@ function renderProfile() {
   const { prof, cards, tab } = viewState;
   const mineKeys = new Set(owned().map(cardKey));
   const myWish = new Set(wishes().map(cardKey));
-  const list = cards.filter((c) => (tab === 'wish' ? c.list === 'wish' : c.list !== 'wish')).sort((a, b) => b.value - a.value);
+  const list = cards.filter((c) => (tab === 'wish' ? c.list === 'wish' : tab === 'trade' ? c.list !== 'wish' && c.tags?.length : c.list !== 'wish')).sort((a, b) => b.value - a.value);
+  const nTrade = cards.filter((c) => c.list !== 'wish' && c.tags?.length).length;
   const own = cards.filter((c) => c.list !== 'wish');
   const total = own.reduce((s2, c) => s2 + c.value * (c.qty || 1), 0);
   const isMe = sync.user?.uid === viewState.uid;
@@ -2365,9 +2675,10 @@ function renderProfile() {
     <div class="prof-head">${avatarOf(prof)}
       <div><h1>${esc(prof.name || 'Collectionneur')}</h1>
       <div class="prof-stats"><span><b>${eur(total)}</b></span><span><b>${own.reduce((s2, c) => s2 + (c.qty || 1), 0)}</b> cartes</span></div></div></div>
-    <div class="seg" id="prof-tabs"><button data-t="owned" class="${tab !== 'wish' ? 'on' : ''}">Classeur</button><button data-t="wish" class="${tab === 'wish' ? 'on' : ''}">Wishlist</button></div>
+    <div class="seg" id="prof-tabs"><button data-t="owned" class="${tab !== 'wish' ? 'on' : ''}">Classeur</button><button data-t="wish" class="${tab === 'wish' ? 'on' : ''}">Wishlist</button>${nTrade ? `<button data-t="trade" class="${tab === 'trade' ? 'on' : ''}">À vendre / échanger</button>` : ''}</div>
     ${list.length ? `<div class="binder-page"><div class="pockets">${list.map((c) => {
       const tag = !isMe && tab !== 'wish' && myWish.has(cardKey(c)) ? '<span class="qty" style="background:var(--foil)">ta wishlist</span>'
+        : c.tags?.length ? `<span class="qty tagged">${esc(c.tags.join(' · ').toLowerCase())}</span>`
         : !isMe && tab === 'wish' && mineKeys.has(cardKey(c)) ? '<span class="qty" style="background:var(--foil)">tu l’as</span>'
         : c.qty > 1 ? `<span class="qty">×${c.qty}</span>` : '';
       return `<button class="pocket" data-pc="${esc(c.uid)}" aria-label="${esc(c.name)}">${cardEl(c, { holo: c.value >= HOLO_FROM })}${tag}${c.value ? `<span class="tag">${eur(c.value * (c.qty || 1))}</span>` : ''}</button>`;
@@ -2715,6 +3026,7 @@ $('#binder').onclick = (e) => {
     if (e.target.closest('[data-newbinder]')) return openBinderForm();
     if (e.target.closest('[data-bback]')) { binderUI.open = null; binderUI.filter = 'all'; return renderBinders(); }
     if (e.target.closest('[data-bedit]')) return openBinderForm($('#binder')._b);
+    if (e.target.closest('[data-bshare]')) return openBinderShare($('#binder')._b, $('#binder')._slots);
     const bb = e.target.closest('[data-binder]');
     if (bb) { binderUI.open = bb.dataset.binder; binderUI.filter = 'all'; window.scrollTo({ top: 0 }); return renderBinders(); }
     const bf = e.target.closest('[data-bf]');
@@ -2724,6 +3036,15 @@ $('#binder').onclick = (e) => {
     const sl = e.target.closest('[data-slot]');
     if (sl) return onBinderSlot(Number(sl.dataset.slot));
     return;
+  }
+  if (selection.on && (!prefs.binderMode || prefs.binderMode === 'cards')) {
+    const el = e.target.closest('[data-uid]');
+    if (!el) return;
+    const u = el.dataset.uid;
+    if (selection.uids.has(u)) selection.uids.delete(u); else selection.uids.add(u);
+    buzz(8);
+    el.classList.toggle('selected', selection.uids.has(u));
+    return renderSelBar();
   }
   if (e.target.closest('[data-back]')) { setUI.open = null; setUI.filter = 'all'; return renderSets(); }
   const setBtn = e.target.closest('[data-set]');
@@ -2969,6 +3290,16 @@ $('#scan-input').onchange = (e) => {
 };
 $('#refresh').onclick = () => refreshPrices();
 $('#export').onclick = openExportSheet;
+$('#select-toggle').onclick = () => { selection.on = !selection.on; selection.uids.clear(); renderBinder(); renderSelBar(); };
+$('#sel-bar').onclick = (e) => { const a = e.target.closest('[data-sel]')?.dataset.sel; if (a) openBulkTags(a === 'remove'); };
+$('#alerts-settings').onchange = (e) => { const k = e.target.dataset.al; if (k) setAlertOpt(k, e.target.checked); };
+$('#alerts-settings').onclick = (e) => { const t = e.target.closest('[data-th]'); if (t) setAlertOpt('threshold', Number(t.dataset.th)); };
+$('#alerts').onclick = async (e) => {
+  const x = e.target.closest('[data-dismiss]');
+  if (x) { alertsDismissed.add(x.dataset.dismiss); await save('alertsDismissed', [...alertsDismissed].slice(-500)); return renderAlerts(); }
+  openByUid(e);
+};
+renderAlertSettings();
 $('#import').onchange = (e) => e.target.files[0] && importJson(e.target.files[0]);
 $('#import-btn').addEventListener('click', (e) => {
   if (sync.user || $('#import-btn').dataset.asked) return;
@@ -3163,6 +3494,8 @@ $('#install-banner-close').onclick = () => { localStorage.setItem('classeur-inst
 bindFan();
 renderSources();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+// les alertes en arrière-plan : on renouvelle l'inscription à chaque ouverture
+if (alertOpts().notify && window.Notification?.permission === 'granted') navigator.serviceWorker?.ready.then((r) => r.periodicSync?.register('price-alerts', { minInterval: 12 * 3600e3 })).catch(() => {});
 if (navigator.storage?.persist) navigator.storage.persist();
 
 renderAll();
