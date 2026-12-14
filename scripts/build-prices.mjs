@@ -4,6 +4,7 @@ import { mkdir, readFile, readdir, writeFile, mkdtemp } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { setValue, packsIn, boxValue, tpFormatOf, BOX_MODELS } from './rentabilite.mjs';
+import { packOf, buildCovers } from './covers.mjs';
 import { tmpdir } from 'node:os';
 
 const OUT = new URL('../public/data/', import.meta.url);
@@ -92,6 +93,9 @@ async function fetchUsdToEur() {
 
 // ---------- Catalogue Pokémon FR / EN depuis TCGdex ----------
 const TCGDEX = 'https://api.tcgdex.net/v2';
+// couvertures des extensions, remplies au fil du build puis analysées à la fin (scripts/covers.mjs)
+const coverEntries = [];
+const cnSetList = [];
 export const baseName = (n) => String(n ?? '').replace(/\s*[-–(\[].*$/, '').trim().toLowerCase();
 
 // Format compact identique aux index TCGplayer : [id, nom, set, numéro, rareté, prix, autres noms, image]
@@ -333,6 +337,7 @@ export async function buildChineseCatalog(jpByProduct, usdToEur, dir = tcgdexDir
       if (!id) continue;
       sets.set(f.slice(0, -3), { id, name: nameIn(src, 'zh-tw') || nameIn(src, 'ja') || id, official: Number(src.match(/official:\s*(\d+)/)?.[1] ?? 0) });
     }
+    cnSetList.push(...[...sets.values()].map(({ id, name }) => ({ id, name })));
     const rows = [];
     jaNames.clear();
     for (const f of files) {
@@ -469,6 +474,7 @@ async function loadCardmarket(meta) {
 async function buildPokemonCatalogs(meta) {
   const priceOf = await loadCardmarket(meta);
   const names = {};
+  const setsBy = {};
   for (const lang of ['fr', 'en']) {
     try {
       const [cards, sets] = await Promise.all([getJson(`${TCGDEX}/${lang}/cards`), getJson(`${TCGDEX}/${lang}/sets`)]);
@@ -479,6 +485,7 @@ async function buildPokemonCatalogs(meta) {
         }));
       }
       const rows = buildTcgdex(cards, sets);
+      setsBy[lang] = sets;
       let priced = 0;
       for (const r of rows) {
         const p = priceOf(r[0]);
@@ -495,6 +502,14 @@ async function buildPokemonCatalogs(meta) {
       console.log(`✔ Pokémon ${lang.toUpperCase()} (TCGdex) : ${sets.length} sets, ${rows.length} cartes, ${priced} avec cote Cardmarket`);
     } catch (e) {
       console.warn(`⚠ TCGdex ${lang} indisponible : ${e.message}`);
+    }
+  }
+  // couvertures : logo et symbole TCGdex ; un set FR sans logo prend celui de la version anglaise
+  const enById = new Map((setsBy.en ?? []).map((st) => [st.id, st]));
+  for (const lang of ['fr', 'en']) {
+    for (const st of setsBy[lang] ?? []) {
+      const logo = st.logo ?? enById.get(st.id)?.logo;
+      if (logo) coverEntries.push({ key: `pokemon-${lang}|${st.name}`, logo, symbol: st.symbol ?? enById.get(st.id)?.symbol });
     }
   }
   // dictionnaire nom anglais → nom français, pour chercher les cartes JP/EN avec les noms FR
@@ -550,6 +565,11 @@ async function main() {
     }
     const sealed = [];
     const cards = buildGame(groups, productsByGroup, pricesByGroup, sealed);
+    // couverture de chaque extension : l'image de son booster (ou display, deck…)
+    for (const g of groups) {
+      const pid = packOf(productsByGroup.get(g.groupId) ?? []);
+      if (pid) coverEntries.push({ key: `${game.key}|${g.name}`, pack: pid, packUrl: `https://tcgplayer-cdn.tcgplayer.com/product/${pid}_200w.jpg` });
+    }
     for (const x of sealed) {
       const usd = x.prices.Normal ?? Object.values(x.prices)[0];
       sealedRows.push([`tp-${x.id}`, x.name, x.set, sealedType(x.name), game.key, { normal: Math.round(usd * meta.usdToEur * 100) / 100 }, '', `tp:${x.id}`, '', null]);
@@ -593,6 +613,20 @@ async function main() {
     await writeFile(new URL('pokemon-cn.json', OUT), JSON.stringify({ currency: 'EUR', cards: cn }));
     meta.games['pokemon-cn'] = { label: 'Pokémon CN', cards: cn.length, priced: cn.filter((r) => r[5].normal).length };
   }
+  // Pokémon CN (traditionnel) : logo TCGdex quand il existe
+  try {
+    const zh = await getJson(`${TCGDEX}/zh-tw/sets`, 1);
+    const logos = new Map(zh.filter((st) => st.logo).map((st) => [st.id, st]));
+    let n = 0;
+    for (const { id, name } of cnSetList) {
+      const st = logos.get(id);
+      if (st) { coverEntries.push({ key: `pokemon-cn|${name}`, logo: st.logo, symbol: st.symbol }); n++; }
+    }
+    console.log(`  CN : ${n} logos TCGdex sur ${cnSetList.length} extensions`);
+  } catch (e) { console.warn(`⚠ Logos TCGdex zh-tw indisponibles : ${e.message}`); }
+  try {
+    await buildCovers(coverEntries, { cacheFile: new URL('./.cover-cache.json', import.meta.url), outFile: new URL('covers.json', OUT) });
+  } catch (e) { console.warn(`⚠ Couvertures indisponibles : ${e.message}`); }
   const ev = await buildProfitability(sealedType);
   await buildImageHashes(catalogs);
   if (ev || otherEv.length) await writeFile(new URL('ev.json', OUT), JSON.stringify({ updated: meta.cardmarketUpdated ?? meta.updated, sets: [...(ev ?? []), ...otherEv] }));

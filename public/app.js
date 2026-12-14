@@ -524,6 +524,7 @@ const selection = { on: false, uids: new Set() };
 
 // ---------- Classeur ----------
 function renderBinder() {
+  if (prefs.binderMode !== 'sets') { setTheme(null); setFocus(false); }
   $('#sort').hidden = prefs.binderMode === 'binders';
   if (prefs.binderMode !== 'cards' && prefs.binderMode) { selection.on = false; selection.uids.clear(); renderSelBar(); }
   $('#select-toggle').hidden = !!prefs.binderMode && prefs.binderMode !== 'cards';
@@ -641,16 +642,18 @@ async function renderSets() {
   }
   if (!owned().length) { binder.innerHTML = '<p class="empty">Ajoute des cartes pour voir tes collections se remplir.</p>'; return; }
   if (!binder.querySelector('.set-row, .set-head')) binder.innerHTML = '<p class="hint">Calcul des collections…</p>';
-  const sets = await buildSets();
+  const [sets, covers] = await Promise.all([buildSets(), loadCovers()]);
   if (prefs.binderMode !== 'sets') return;
   const games = ['Tous', ...GAMES.filter((g) => sets.some((x) => x.game === g))];
   if (!games.includes(gameFilter)) gameFilter = 'Tous';
   $('#filters').innerHTML = games.map((g) => `<button data-g="${esc(g)}" class="${g === gameFilter ? 'on' : ''}">${esc(g)}</button>`).join('');
   if (setUI.open) {
     const set = sets.find((x) => x.key === setUI.open);
-    if (set) return renderSetDetail(set);
+    if (set) { setTheme(set.game); setFocus(true); return renderSetDetail(set, coverOf(covers, set)); }
     setUI.open = null;
   }
+  setTheme(gameFilter === 'Tous' ? null : gameFilter);
+  setFocus(false);
   const q = norm($('#filter-text').value).split(/\s+/).filter(Boolean);
   const list = sets.filter((x) => (gameFilter === 'Tous' || x.game === gameFilter) && q.every((t) => norm(`${x.name} ${x.lang}`).includes(t)));
   setUI.sort = sortSel.value || 'progress';
@@ -661,17 +664,61 @@ async function renderSets() {
     name: (a, b) => a.name.localeCompare(b.name),
   }[setUI.sort];
   list.sort(by);
-  binder.innerHTML = list.length ? list.map((x) => {
-    const top = [...x.cards].sort((a, b) => unitEur(b) - unitEur(a)).slice(0, 3);
+  // bandeau du jeu choisi
+  let banner = '';
+  if (gameFilter !== 'Tous') {
+    const mine = sets.filter((x) => x.game === gameFilter);
+    const cards = mine.reduce((a, x) => a + x.cards.reduce((n, c) => n + (c.qty || 1), 0), 0);
+    const value = mine.reduce((a, x) => a + x.value, 0);
+    const complete = mine.filter((x) => x.total && x.have >= x.total).length;
+    banner = `<div class="game-banner"><div class="gb-top"><span class="gb-name">${esc(gameFilter)}</span><span>${mine.length} collection${mine.length > 1 ? 's' : ''}</span></div>
+      <div class="gb-stats"><div><b>${cards.toLocaleString('fr-FR')}</b><small>carte${cards > 1 ? 's' : ''}</small></div><div><b>${eur(value)}</b><small>valeur</small></div><div><b>${complete}</b><small>complète${complete > 1 ? 's' : ''}</small></div></div></div>`;
+  }
+  binder.innerHTML = banner + (list.length ? list.map((x) => {
     const done = x.total && x.have >= x.total;
     return `<button class="set-row" data-set="${esc(x.key)}">
-      <span class="thumbs">${top.map((c) => (c.img ? `<img src="${esc(c.img)}" alt="" loading="lazy">` : '<span></span>')).join('')}</span>
+      ${coverThumb(coverOf(covers, x), x)}
       <span class="meta"><span class="name">${esc(x.name)}</span>
         <span class="sub">${esc(SOURCES[x.source]?.label ?? x.game)}${x.total ? ` · ${x.have} / ${x.total}` : ` · ${x.have} carte${x.have > 1 ? 's' : ''}${x.official ? ` sur ${x.official}` : ''}`}</span>
         ${x.total ? `<span class="progress ${done ? 'done' : ''}"><i style="width:${Math.max(2, Math.round(x.pct * 100))}%"></i></span>` : ''}</span>
       <span class="amt">${eur(x.value)}${x.total ? `<small>${done ? 'complète' : `${Math.round(x.pct * 100)} %`}</small>` : ''}</span>
     </button>`;
-  }).join('') : '<p class="empty">Aucune collection ne correspond.</p>';
+  }).join('') : '<p class="empty">Aucune collection ne correspond.</p>');
+}
+
+// ---------- Thème par jeu et couvertures d'extension ----------
+const THEME_SLUG = { 'Pokémon': 'pokemon', Gundam: 'gundam', 'Dragon Ball': 'db', 'One Piece': 'op' };
+// une collection ouverte : la couverture prend le haut de l'écran, l'en-tête du classeur se cache
+const setFocus = (on) => $('#view-binder').classList.toggle('set-open', !!on);
+function setTheme(game) {
+  const t = THEME_SLUG[game];
+  if (t) document.body.dataset.theme = t; else delete document.body.dataset.theme;
+}
+let coversP = null;
+const loadCovers = () => (coversP ??= fetch('data/covers.json').then((r) => (r.ok ? r.json() : {})).catch(() => { coversP = null; return {}; }));
+const tcgBig = (id) => `https://tcgplayer-cdn.tcgplayer.com/product/${id}_in_1000x1000.jpg`;
+// couverture d'une extension : logo TCGdex, sinon image du booster, sinon tes plus belles cartes
+function coverOf(covers, x) {
+  const cv = covers?.[`${x.source}|${x.name}`] ?? {};
+  const top = [...x.cards].sort((a, b) => unitEur(b) - unitEur(a)).filter((c) => c.img).slice(0, 3);
+  const [c1, c2, c3] = cv.c ?? [];
+  const style = c1 ? `--c1:${c1};--c2:${c2 ?? c1};--c3:${c3 ?? c2 ?? c1}` : '';
+  if (cv.logo) return { kind: 'logo', logo: `${cv.logo}.webp`, symbol: cv.symbol ? `${cv.symbol}.webp` : '', style, top };
+  if (cv.pack) return { kind: 'pack', pack: tcgImg(cv.pack), packBig: tcgBig(cv.pack), style, top };
+  return { kind: 'cards', style, top };
+}
+const setCode = (x) => {
+  const r = x.catalog?.[0];
+  const code = (r?.[8] || '').toString();
+  if (code && code.length <= 8) return code;
+  const m = String(x.name).match(/^([A-Z]{1,5}[-\d.]*[A-Z]?\d*[a-z]?)\s*[:\s]/);
+  return m ? m[1] : '';
+};
+function coverThumb(cv, x) {
+  if (cv.kind === 'logo') return `<span class="cover-thumb" style="${cv.style}"><img src="${esc(cv.logo)}" alt="" loading="lazy" onerror="this.remove()"></span>`;
+  if (cv.kind === 'pack') return `<span class="cover-thumb pack" style="${cv.style}"><img class="blur" src="${esc(cv.pack)}" alt="" loading="lazy"><img src="${esc(cv.pack)}" alt="" loading="lazy"></span>`;
+  const code = setCode(x);
+  return `<span class="cover-thumb cards" style="${cv.style}">${cv.top.map((c) => `<img src="${esc(c.img)}" alt="" loading="lazy">`).join('')}${!cv.top.length && code ? `<b>${esc(code)}</b>` : ''}</span>`;
 }
 
 function renderSold() {
@@ -719,7 +766,7 @@ function renderSold() {
     }).join('') || '<li class="empty">Aucune vente ne correspond.</li>'}</ul></div>`;
 }
 
-function renderSetDetail(set) {
+function renderSetDetail(set, cv = { kind: 'cards', style: '', top: [] }) {
   const binder = $('#binder');
   const ownedBy = new Map(set.cards.map((c) => [c.refId, c]));
   const wished = new Set(wishes().filter((c) => c.source === set.source).map((c) => c.refId));
@@ -740,23 +787,57 @@ function renderSetDetail(set) {
         ${wished.has(r[0]) ? '<span class="wishmark">wishlist</span>' : '<span class="plus">+</span>'}${rowPrice(set.source, r) ? `<span class="tag">${eur(rowPrice(set.source, r))}</span>` : ''}</button>`;
     }).join('')
     : set.cards.map(pocketOwned).join('');
+  // couverture
+  const code = setCode(set);
+  const hero = cv.kind === 'logo'
+    ? `<img class="cover-logo" src="${esc(cv.logo)}" alt="${esc(set.name)}" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><b class="cover-code" hidden>${esc(code || set.name)}</b>
+       <span class="cover-sub">${cv.symbol ? `<img class="cover-symbol" src="${esc(cv.symbol)}" alt="" onerror="this.remove()">` : ''}${esc(SOURCES[set.source]?.label ?? set.game)}</span>`
+    : cv.kind === 'pack'
+      ? `<div class="cover-row"><img class="cover-pack" src="${esc(cv.packBig)}" alt="" onerror="this.onerror=null;this.src='${esc(cv.pack)}'"><span class="cover-side">${code ? `<b class="cover-code">${esc(code)}</b>` : ''}<span class="cover-sub">${esc(SOURCES[set.source]?.label ?? set.game)}</span></span></div>`
+      : `<div class="cover-row"><span class="cover-fan">${cv.top.map((c) => `<img src="${esc(c.img)}" alt="">`).join('')}</span><span class="cover-side">${code ? `<b class="cover-code">${esc(code)}</b>` : ''}<span class="cover-sub">${esc(SOURCES[set.source]?.label ?? set.game)}</span></span></div>`;
+  const blurSrc = cv.kind === 'pack' ? cv.pack : cv.kind === 'cards' ? cv.top[0]?.img : '';
+  // Pokémon : les numéros au-delà du total officiel (201/165) sont les secrètes
+  let sections = null;
+  if (rows && setUI.filter === 'all') {
+    const den = (r) => Number(String(r[3]).split('/')[1]) || 0;
+    const isSecret = (r) => den(r) && firstNum(r[3]) > den(r);
+    if (rows.some(isSecret) && rows.some((r) => !isSecret(r))) sections = [['Set de base', rows.filter((r) => !isSecret(r))], ['Secrètes', rows.filter(isSecret)]];
+  }
+  const pocketsOf = (list) => list.map((r) => {
+    const i = rows.indexOf(r);
+    const c = ownedBy.get(r[0]);
+    if (c) return pocketOwned(c);
+    const row = rowFromIndex(set.source, r);
+    return `<button class="pocket missing" data-row="${i}" aria-label="${esc(r[1])}, manquante">
+      ${cardEl({ name: r[1], img: row.img })}<span class="num">${esc(String(r[3]).split('/')[0])}</span>
+      ${wished.has(r[0]) ? '<span class="wishmark">wishlist</span>' : '<span class="plus">+</span>'}${rowPrice(set.source, r) ? `<span class="tag">${eur(rowPrice(set.source, r))}</span>` : ''}</button>`;
+  }).join('');
+  const body = sections
+    ? sections.map(([title, list]) => `<div class="sec-head"><span>${title}</span><span>${list.filter((r) => ownedBy.has(r[0])).length} / ${list.length}</span></div>
+        <div class="binder-page"><div class="pockets">${pocketsOf(list)}</div></div>`).join('')
+    : `<div class="binder-page"><div class="pockets">${grid || '<p class="empty">Rien à afficher.</p>'}</div></div>`;
+  const pct = set.total ? Math.round(set.pct * 100) : null;
   binder.innerHTML = `
-    <div class="set-head">
-      <button class="back-link" data-back="1">← Collections</button>
-      <h2>${esc(set.name)}</h2>
-      <span class="hint">${esc(SOURCES[set.source]?.label ?? set.game)}</span>
-      ${set.total ? `<div class="progress ${done ? 'done' : ''}"><i style="width:${Math.max(2, Math.round(set.pct * 100))}%"></i></div>` : ''}
+    <div class="set-cover kind-${cv.kind}" style="${cv.style}">
+      ${blurSrc ? `<img class="cover-blur" src="${esc(blurSrc)}" alt="">` : ''}
+      <button class="back-link cover-back" data-back="1">← Collections</button>
+      <div class="cover-main">${hero}</div>
     </div>
-    <div class="set-stats">
-      <div><span>${set.total ? `${set.have} / ${set.total}` : set.have}</span><small>${set.total ? (done ? 'complète' : `${Math.round(set.pct * 100)} % possédées`) : 'cartes'}</small></div>
-      <div><span>${eur(set.value)}</span><small>valeur</small></div>
-      <div><span>${set.total ? missing : '—'}</span><small>${set.missingValue ? `manquantes ≈ ${eur(set.missingValue)}` : 'manquantes'}</small></div>
+    <h2 class="set-title">${esc(set.name)}</h2>
+    <div class="set-progress">
+      ${pct != null ? `<div class="ring ${done ? 'done' : ''}" style="--p:${pct}"><span>${pct} %</span></div>` : ''}
+      <div class="sp-stats">
+        <div><b>${set.total ? `${set.have} / ${set.total}` : set.have}</b><small>${set.total ? 'cartes' : `carte${set.have > 1 ? 's' : ''}${set.official ? ` sur ${set.official}` : ''}`}</small></div>
+        <div><b>${eur(set.value)}</b><small>valeur</small></div>
+        ${set.total ? `<div><b>${missing}</b><small>manquante${missing > 1 ? 's' : ''}</small></div>
+        <div><b>${set.missingValue ? `≈ ${eur(set.missingValue)}` : '—'}</b><small>pour compléter</small></div>` : ''}
+      </div>
     </div>
     ${set.catalog ? `<div class="chips" id="set-filter">
       <button data-f="all" class="${setUI.filter === 'all' ? 'on' : ''}">Toutes</button>
       <button data-f="owned" class="${setUI.filter === 'owned' ? 'on' : ''}">Possédées</button>
       <button data-f="missing" class="${setUI.filter === 'missing' ? 'on' : ''}">Manquantes</button></div>` : '<p class="hint">Pas de liste officielle pour cette extension : seules tes cartes sont affichées.</p>'}
-    <div class="binder-page"><div class="pockets">${grid || '<p class="empty">Rien à afficher.</p>'}</div></div>`;
+    ${body}`;
   binder._setRows = rows;
   binder._set = set;
 }
@@ -3189,6 +3270,8 @@ function showView(v, { focus = true } = {}) {
   document.querySelectorAll('.view').forEach((el) => el.classList.toggle('active', el.id === `view-${v}`));
   document.querySelectorAll('.dock button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
   window.scrollTo({ top: 0 });
+  if (v !== 'binder') setTheme(null);
+  else if (prefs.binderMode === 'sets') renderBinder();
   if (v === 'add' && focus) setTimeout(() => $('#q').focus({ preventScroll: true }), 0);
   if (v === 'team') renderTeam();
 }
