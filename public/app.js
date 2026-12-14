@@ -699,7 +699,14 @@ const loadCovers = () => (coversP ??= fetch('data/covers.json').then((r) => (r.o
 const tcgBig = (id) => `https://tcgplayer-cdn.tcgplayer.com/product/${id}_in_1000x1000.jpg`;
 // couverture d'une extension : logo TCGdex, sinon image du booster, sinon tes plus belles cartes
 function coverOf(covers, x) {
-  const cv = covers?.[`${x.source}|${x.name}`] ?? {};
+  let cv = covers?.[`${x.source}|${x.name}`] ?? {};
+  // chinois simplifié : la couverture de l'extension japonaise d'où viennent les illustrations (cartes équivalentes)
+  if (!cv.logo && !cv.pack) {
+    const votes = new Map();
+    for (const c of x.cards) if (c.est?.key === 'pokemon-jp' && c.est.set) votes.set(c.est.set, (votes.get(c.est.set) ?? 0) + 1);
+    const best = [...votes].sort((a, b) => b[1] - a[1])[0];
+    if (best && covers?.[`pokemon-jp|${best[0]}`]) cv = covers[`pokemon-jp|${best[0]}`];
+  }
   const top = [...x.cards].sort((a, b) => unitEur(b) - unitEur(a)).filter((c) => c.img).slice(0, 3);
   const [c1, c2, c3] = cv.c ?? [];
   const style = c1 ? `--c1:${c1};--c2:${c2 ?? c1};--c3:${c3 ?? c2 ?? c1}` : '';
