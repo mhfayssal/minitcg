@@ -3543,6 +3543,8 @@ document.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => showVie
 $('#settings-btn').onclick = () => showView('settings');
 document.querySelectorAll('[data-ev]').forEach((b) => (b.onclick = () => openEv()));
 $('#ev-back').onclick = () => showView(evFrom);
+document.querySelectorAll('[data-sorties]').forEach((b) => (b.onclick = () => openSorties()));
+$('#sorties-back').onclick = () => showView('home');
 $('#share-btn').onclick = () => openShareSheet();
 $('#prof-back').onclick = () => {
   if (location.hash.startsWith('#/c/')) window.history.replaceState(null, '', location.pathname);
@@ -3868,6 +3870,43 @@ async function openEv() {
   }
   renderEv();
 }
+// ---------- Calendrier des sorties ----------
+let sortiesData = null;
+const SORTIE_GAMES = { pokemon: 'Pokémon', 'pokemon-jp': 'Pokémon JP', 'one-piece': 'One Piece', gundam: 'Gundam', 'dbs-fw': 'Dragon Ball Fusion World', 'dbs-masters': 'Dragon Ball Masters' };
+const dayOf = (d) => new Date(`${d}T00:00:00`);
+function sortieWhen(d, today) {
+  const days = Math.round((dayOf(d) - dayOf(today)) / 864e5);
+  if (days === 0) return 'Aujourd’hui';
+  if (days === 1) return 'Demain';
+  if (days > 1) return `Dans ${days} jours`;
+  return `Sortie le ${dayOf(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}`;
+}
+async function openSorties() {
+  showView('sorties');
+  if (!sortiesData) {
+    $('#sorties-list').innerHTML = '<p class="empty">Chargement…</p>';
+    try { sortiesData = await (await fetch('data/sorties.json', { cache: 'no-cache' })).json(); } catch {
+      $('#sorties-list').innerHTML = '<p class="empty">Le calendrier n’est pas encore disponible. Il est mis à jour chaque nuit.</p>';
+      return;
+    }
+  }
+  renderSorties();
+}
+function renderSorties() {
+  const { items = [], today } = sortiesData;
+  if (!items.length) { $('#sorties-list').innerHTML = '<p class="empty">Aucune sortie annoncée pour le moment.</p>'; return; }
+  const row = (x) => {
+    const name = x.fr || x.n;
+    const sub = [SORTIE_GAMES[x.g] ?? x.g, x.fr && x.n !== x.fr ? x.n : ''].filter(Boolean).join(' · ');
+    return `<li class="sortie${x.d < today ? ' past' : ''}"><div><strong>${esc(name)}</strong><small>${esc(sub)}</small></div><span>${esc(sortieWhen(x.d, today))}</span></li>`;
+  };
+  const upcoming = items.filter((x) => x.d >= today);
+  const past = items.filter((x) => x.d < today).reverse();
+  $('#sorties-list').innerHTML =
+    (upcoming.length ? `<h2 class="sortie-h">À venir</h2><ul class="sorties">${upcoming.map(row).join('')}</ul>` : '') +
+    (past.length ? `<h2 class="sortie-h">Récemment sorties</h2><ul class="sorties">${past.map(row).join('')}</ul>` : '') ;
+}
+
 const evVerdict = (pct) => (pct >= 100 ? ['good', 'Vaut le coup'] : pct >= 70 ? ['mid', 'Correct'] : ['bad', 'À éviter']);
 const oneIn = (p) => (p > 0 ? `1 sur ${Math.max(1, Math.round(1 / p)).toLocaleString('fr-FR')}` : 'quasi jamais');
 const EV_GAMES = { pokemon: 'Pokémon', 'pokemon-jp': 'Pokémon JP', 'one-piece': 'One Piece', gundam: 'Gundam', 'dbs-fw': 'Dragon Ball' };

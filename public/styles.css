@@ -705,3 +705,12 @@ span.cover-pack { width: auto; height: 172px; max-width: 150px; border-radius: 6
 .imp-to { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .imp-pick { padding: 0 10px 10px; }
 .import-sheet .switch { padding: 6px 0; font-size: 14px; }
+
+/* Calendrier des sorties */
+.sortie-h { font-size: 13px; font-weight: 600; margin: 18px 0 4px; color: var(--muted); }
+.sorties { list-style: none; margin: 0; padding: 0; }
+.sortie { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.sortie strong { display: block; }
+.sortie small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.sortie > span { font-size: 13px; white-space: nowrap; }
+.sortie.past { opacity: .6; }
