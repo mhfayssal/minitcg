@@ -18,10 +18,11 @@ PWA de suivi de collection TCG (Pokémon FR/EN/JP/CN, One Piece, Gundam, Dragon 
 - `public/app.js` : toute l'interface. `showView(v)` change d'écran ; `track()` tient l'historique (geste retour). Un sous-écran s'ajoute dans `navHere()` et `navApply()`.
 - `public/alerts.js` : règles d'alertes, partagées avec `sw.js` (notifications quotidiennes, Android installé seulement).
 - `public/importer.js` (CSV, listes), `scan.js` et `phash.js` (scan), `sync.js` et `social.js` (Firebase), `dex.js` (Pokédex).
+- `public/radar.js` : « En magasin » (carte des signalements, `teams/{id}/spots`), 48 h de vie. Carte Leaflet (`public/vendor/`), tuiles et magasins OpenStreetMap, adresses data.geopf.fr. Toute modif de `firestore.rules` doit être collée à la main dans la console Firebase.
 - `scripts/build-prices.mjs` : chaque nuit, écrit `public/data/*.json` (non versionné). `covers.mjs`, `rentabilite.mjs`, `sorties.mjs` en dépendent.
 - `scripts/sorties-fr.json` : dates françaises officielles Pokémon, **tenues à la main** (aucune source gratuite). À compléter à chaque annonce ; `note` = événement qui n'est pas la sortie.
 - `scripts/coffrets.json` : contenu des coffrets de « Ça vaut le coup ? », **tenu à la main** (boosters par extension, numéros MEP). Le journal du build affiche les promos et produits scellés retrouvés.
 - Ligne de catalogue : `[id, nom, set, numéro, rareté, prix, alias, image, abrégé, tendance]`.
 
 ## Pistes ouvertes
-- Carte des signalements en magasin (maquette d'abord), publication Play Store.
+- Publication Play Store. Signalements ouverts au-delà des teams (modération à prévoir).
