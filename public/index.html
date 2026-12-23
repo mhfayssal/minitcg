@@ -56,7 +56,7 @@
       <button type="button" id="sold-fact" class="sold-fact hidden"></button>
       <div class="panel alerts-panel hidden" id="alerts"></div>
       <button type="button" class="ev-cta" data-ev="1"><span><strong>Quels boosters valent le coup ?</strong><small>Rentabilité des extensions Pokémon, d’après les cotes du jour</small></span><span aria-hidden="true">›</span></button>
-      <button type="button" class="ev-cta" data-sorties="1"><span><strong>Prochaines sorties</strong><small>Dates des extensions Pokémon, One Piece, Gundam et Dragon Ball</small></span><span aria-hidden="true">›</span></button>
+      <button type="button" class="ev-cta" data-sorties="1"><span><strong>Prochaines sorties</strong><small id="next-sortie">Dates des extensions Pokémon, One Piece, Gundam et Dragon Ball</small></span><span aria-hidden="true">›</span></button>
 
       <div class="panel">
         <h2>Répartition</h2>
@@ -153,7 +153,8 @@
         <button id="sorties-back" class="icon-btn" aria-label="Retour">←</button>
         <h1 id="sorties-title">Prochaines sorties</h1>
       </header>
-      <p class="hint ev-intro">Dates de sortie des extensions, d’après TCGplayer et TCGdex. Elles peuvent changer côté éditeur.</p>
+      <p class="hint ev-intro">Pokémon : dates françaises officielles. Autres jeux et Pokémon JP : dates TCGplayer, qui peuvent changer.</p>
+      <div class="chips" id="sorties-game" aria-label="Jeu"></div>
       <div id="sorties-list"></div>
     </section>
 
@@ -203,6 +204,8 @@
       </div>
     </section>
   </main>
+
+  <button type="button" id="update-bar" class="update-bar hidden">Nouvelle version prête <b>Recharger</b></button>
 
   <nav class="dock" aria-label="Navigation">
     <button data-view="home" class="on"><i class="i-home"></i>Accueil</button>

@@ -1,8 +1,9 @@
 // Alertes de prix, partagées entre l'appli et le service worker (script classique : pas d'import/export).
 // Règles : objectif de wishlist atteint ; carte du classeur qui a bougé d'au moins `threshold` % sur 7 jours.
 (function (root) {
-  const DEFAULTS = { wish: true, moves: true, threshold: 20, minEur: 2, notify: false };
+  const DEFAULTS = { wish: true, moves: true, sorties: true, threshold: 20, minEur: 2, notify: false };
   const isoDay = (t) => new Date(t).toISOString().slice(0, 10);
+  const localDay = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   const weekOf = (t) => Math.floor(t / (7 * 864e5));
 
   // priceOf(card) → prix unitaire en euros (0 si inconnu)
@@ -45,5 +46,22 @@
     return { title, body: list.slice(0, 4).map(alertText).join('\n') + (list.length > 4 ? `\n… et ${list.length - 4} autres` : '') };
   }
 
-  root.ClasseurAlerts = { DEFAULTS, computeAlerts, alertText, notificationFor };
+  // Calendrier des sorties : quels jeux suit-on, d'après la source de chaque carte (sinon son jeu)
+  const SRC_GAME = { 'pokemon-fr': 'pokemon', 'pokemon-en': 'pokemon', 'pokemon-jp': 'pokemon-jp', 'one-piece': 'one-piece', gundam: 'gundam', 'dbs-fw': 'dbs-fw', 'dbs-masters': 'dbs-masters' };
+  function gamesOf(cards) {
+    const out = new Set();
+    for (const c of cards) if (c.list !== 'sold' && SRC_GAME[c.source]) out.add(SRC_GAME[c.source]);
+    return out;
+  }
+  // Sorties du jour et du lendemain → notification, ou null
+  function releaseAlerts(items, cards, now = Date.now()) {
+    const games = gamesOf(cards);
+    const d = new Date(now);
+    const today = localDay(now), tomorrow = localDay(new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime());
+    return items.filter((x) => games.has(x.g) && (x.d === today || x.d === tomorrow))
+      .map((x) => ({ key: `s:${x.g}:${x.n}:${x.d === today ? 'j' : 'v'}`, name: x.fr || x.n, today: x.d === today, note: x.note || '' }));
+  }
+  const releaseText = (a) => `${a.name}${a.note ? ` (${a.note.toLowerCase()})` : ''} : ${a.today ? 'c’est aujourd’hui' : 'c’est demain'}`;
+
+  root.ClasseurAlerts = { DEFAULTS, computeAlerts, alertText, notificationFor, gamesOf, releaseAlerts, releaseText, localDay };
 })(typeof self !== 'undefined' ? self : globalThis);
