@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { setValue, packsIn, boxValue, tpFormatOf, BOX_MODELS } from './rentabilite.mjs';
 import { packOf, buildCovers } from './covers.mjs';
+import { pickSorties } from './sorties.mjs';
 import { tmpdir } from 'node:os';
 
 const OUT = new URL('../public/data/', import.meta.url);
@@ -653,17 +654,12 @@ async function main() {
 
 // Calendrier : extensions déjà sorties depuis 45 jours et extensions à venir (TCGplayer + TCGdex FR/EN)
 async function writeSorties() {
-  const today = new Date().toISOString().slice(0, 10);
-  const from = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10);
-  const tcgdex = [...(cmInfo?.sets?.values?.() ?? [])]
-    .filter((x) => x.release && x.release >= from)
-    .map((x) => ({ g: 'pokemon', n: x.en || x.fr, fr: x.fr || '', d: x.release, s: 'tcgdex' }));
-  const items = [...SORTIES, ...tcgdex]
-    .filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x.d) && x.d >= from)
-    .sort((a, b) => a.d.localeCompare(b.d) || a.n.localeCompare(b.n))
-    .slice(0, 120);
-  await writeFile(new URL('sorties.json', OUT), JSON.stringify({ updated: new Date().toISOString(), today, items }));
-  console.log(`✔ Sorties : ${items.length} extensions`);
+  const tcgdex = [...(cmInfo?.sets?.values?.() ?? [])].filter((x) => x.release).map((x) => ({ g: 'pokemon', n: x.en || x.fr, fr: x.fr || '', d: x.release, s: 'tcgdex' }));
+  const manual = JSON.parse(await readFile(new URL('./sorties-fr.json', import.meta.url), 'utf8')).map((x) => ({ g: 'pokemon', s: 'officiel', ...x }));
+  const items = pickSorties([...manual, ...tcgdex, ...SORTIES]);
+  await writeFile(new URL('sorties.json', OUT), JSON.stringify({ updated: new Date().toISOString(), items }));
+  const n = (g) => items.filter((x) => x.g === g).length;
+  console.log(`✔ Sorties : ${items.length} extensions (Pokémon FR ${n('pokemon')}, JP ${n('pokemon-jp')})`);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

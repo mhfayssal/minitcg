@@ -689,7 +689,7 @@ span.cover-pack { width: auto; height: 172px; max-width: 150px; border-radius: 6
 .top-state { font-size: 12px; color: var(--muted); }
 .top-item.owned .top-state { color: var(--up); font-weight: 600; }
 .top-price { flex: none; font-weight: 700; white-space: nowrap; }
-#set-filter { gap: 6px; } #set-filter button { padding-left: 12px; padding-right: 12px; }
+#set-filter { gap: 5px; } #set-filter button { flex: 1 0 auto; padding-left: 6px; padding-right: 6px; font-size: 13px; text-align: center; }
 
 /* ---------- Import d'une collection ---------- */
 .imp-ico { width: 44px; height: 44px; flex: none; border-radius: 12px; display: grid; place-items: center; background: var(--sleeve-2); color: var(--paper); }
@@ -715,3 +715,11 @@ span.cover-pack { width: auto; height: 172px; max-width: 150px; border-radius: 6
 .sortie small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
 .sortie > span { font-size: 13px; white-space: nowrap; }
 .sortie.past { opacity: .6; }
+.sortie > div { min-width: 0; }
+.sortie > span { text-align: right; flex: none; }
+.update-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(112px + env(safe-area-inset-bottom)); z-index: 30; padding: 11px 18px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--paper); color: #17152a; font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }
+.update-bar b { margin-left: 8px; }
+.update-bar.hidden { display: none; }
+#binder-mode { display: flex; width: auto; }
+#binder-mode button { flex: 1 1 auto; padding-left: 6px; padding-right: 6px; }

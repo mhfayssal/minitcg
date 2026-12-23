@@ -1,16 +1,17 @@
 importScripts('alerts.js');
 
 // Cache de l'appli pour un usage hors-ligne. Incrémente VERSION à chaque modif du front.
-const VERSION = 'v41';
+const VERSION = 'v42';
+const DATA = 'classeur-data'; // prix et catalogues : gardés d'une version à l'autre
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'scan.js', 'phash.js', 'dex.js', 'alerts.js', 'importer.js', 'pokedex.json', 'sync.js', 'social.js', 'manifest.webmanifest', 'icons/icon.svg'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)));
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))));
   self.skipWaiting();
 });
 
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k)))));
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== DATA).map((k) => caches.delete(k)))));
   self.clients.claim();
 });
 
@@ -20,14 +21,24 @@ self.addEventListener('fetch', (e) => {
   const isData = url.pathname.includes('/data/') || url.hostname === 'api.tcgdex.net';
   if (isData) {
     // réseau d'abord, cache en secours (prix consultables hors-ligne)
-    e.respondWith(fetch(e.request).then((res) => {
-      if (res.ok) { const copy = res.clone(); caches.open(VERSION + '-data').then((c) => c.put(e.request, copy)); }
-      return res;
-    }).catch(() => caches.match(e.request)));
+    e.respondWith(fromNetwork(e));
   } else if (url.origin === location.origin) {
     e.respondWith(caches.match(e.request).then((hit) => hit || fetch(e.request)));
   }
 });
+
+// Réseau trop lent (plus de 4 s sans réponse) ou absent : on sert la dernière copie connue, la nouvelle est rangée pour la fois suivante.
+async function fromNetwork(e) {
+  const net = fetch(e.request).then((res) => {
+    if (res.ok) { const copy = res.clone(); e.waitUntil(caches.open(DATA).then((c) => c.put(e.request, copy)).catch(() => {})); }
+    return res;
+  });
+  net.catch(() => {});
+  const hit = await caches.match(e.request);
+  if (!hit) return net;
+  const slow = new Promise((r) => setTimeout(() => r(hit), 4000));
+  return Promise.race([net.then((res) => (res.ok ? res : hit), () => hit), slow]);
+}
 
 // ---------- Alertes de prix en arrière-plan (Android, appli installée) ----------
 const idb = () => new Promise((res, rej) => {
@@ -70,9 +81,18 @@ async function checkAlerts() {
   const seen = new Set((await kvGet(db, 'alertsSeen')) ?? []);
   const fresh = ClasseurAlerts.computeAlerts(cards, priceOf, opts).filter((a) => !seen.has(a.key));
   const n = ClasseurAlerts.notificationFor(fresh);
-  if (!n) return;
-  await self.registration.showNotification(n.title, { body: n.body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'price-alerts', data: { url: './#alertes' } });
-  fresh.forEach((a) => seen.add(a.key));
+  const show = (title, body, tag) => self.registration.showNotification(title, { body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag, data: { url: './#alertes' } });
+  let out = [];
+  if (opts.sorties) {
+    try {
+      const { items } = await (await fetch('data/sorties.json', { cache: 'no-cache' })).json();
+      out = ClasseurAlerts.releaseAlerts(items, cards).filter((a) => !seen.has(a.key));
+    } catch {}
+  }
+  if (!n && !out.length) return;
+  if (n) await show(n.title, n.body, 'price-alerts');
+  if (out.length) await show(out.length === 1 ? 'Sortie d’une extension' : `${out.length} extensions sortent`, out.map(ClasseurAlerts.releaseText).join('\n'), 'sorties');
+  [...fresh, ...out].forEach((a) => seen.add(a.key));
   await kvPut(db, 'alertsSeen', [...seen].slice(-500));
 }
 

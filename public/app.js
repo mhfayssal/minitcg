@@ -6,7 +6,8 @@ import * as social from './social.js';
 import { makeDex, GEN_LABELS } from './dex.js';
 import { scoreRow } from './importer.js';
 import './alerts.js';
-const { computeAlerts, alertText } = globalThis.ClasseurAlerts;
+const { ClasseurAlerts } = globalThis;
+const { computeAlerts, alertText, localDay } = ClasseurAlerts;
 
 // ---------- Stockage ----------
 const dbp = new Promise((res, rej) => {
@@ -525,6 +526,7 @@ const selection = { on: false, uids: new Set() };
 
 // ---------- Classeur ----------
 function renderBinder() {
+  track();
   if (prefs.binderMode !== 'sets') { setTheme(null); setFocus(false); }
   $('#sort').hidden = prefs.binderMode === 'binders';
   if (prefs.binderMode !== 'cards' && prefs.binderMode) { selection.on = false; selection.uids.clear(); renderSelBar(); }
@@ -632,6 +634,7 @@ async function buildSets() {
 }
 
 async function renderSets() {
+  track();
   const binder = $('#binder');
   binder.classList.remove('list');
   $('#layout-toggle').classList.add('hidden');
@@ -954,6 +957,7 @@ function binderStats(b, slots) {
 }
 
 async function renderBinders() {
+  track();
   const box = $('#binder');
   box.classList.remove('list');
   $('#layout-toggle').classList.add('hidden');
@@ -2556,7 +2560,9 @@ async function renderAlertSettings() {
     <label class="switch"><span><strong>Carte qui bouge</strong><br><span class="hint">Hausse ou baisse sur 7 jours, d’au moins 2 €</span></span>
       <input type="checkbox" data-al="moves" ${o.moves ? 'checked' : ''}></label>
     <div class="chips ${o.moves ? '' : 'hidden'}" id="al-threshold">${[10, 20, 30, 50].map((t) => `<button type="button" data-th="${t}" class="${o.threshold === t ? 'on' : ''}">${t} %</button>`).join('')}</div>
-    ${st !== 'none' ? `<label class="switch"><span><strong>Me prévenir sans ouvrir l’appli</strong><br><span class="hint">Notification sur ce téléphone</span></span>
+    ${st !== 'none' ? `<label class="switch"><span><strong>Sortie d’une extension</strong><br><span class="hint">Notification la veille et le jour même, pour les jeux que tu collectionnes</span></span>
+      <input type="checkbox" data-al="sorties" ${o.sorties ? 'checked' : ''}></label>
+    <label class="switch"><span><strong>Me prévenir sans ouvrir l’appli</strong><br><span class="hint">Notification sur ce téléphone</span></span>
       <input type="checkbox" data-al="notify" ${o.notify && st !== 'denied' ? 'checked' : ''} ${st === 'denied' ? 'disabled' : ''}></label>` : ''}
     <p class="hint small">${msg}</p>`;
 }
@@ -3440,7 +3446,7 @@ function route() {
     openJoinSheet();
   }
 }
-function history_replace() { window.history.replaceState(null, '', location.pathname); }
+function history_replace() { window.history.replaceState(window.history.state, '', location.pathname); }
 
 const inviteLink = (j) => `${location.origin}${location.pathname}?j=${encodeURIComponent(j.id)}&c=${encodeURIComponent(j.code)}&n=${encodeURIComponent(j.name)}`;
 
@@ -3529,6 +3535,72 @@ function onAccountState({ user, state }) {
 }
 
 // ---------- Navigation et événements ----------
+// ---------- Navigation : le geste « retour » du téléphone ----------
+// Un écran = une entrée d'historique : accueil (0) → onglet (1) → extension, classeur, calendrier… (2 et plus).
+// Passer d'un onglet à l'autre remplace l'entrée : retour ramène toujours à l'accueil, puis quitte l'appli.
+const TABS = ['home', 'binder', 'add', 'wish', 'team'];
+const nav = { state: { v: 'home', depth: 0, prev: null }, queued: false, moving: false, y: 0 };
+const navId = (s) => (s ? [s.v, s.set, s.bdr].filter(Boolean).join('|') : '');
+function navHere() {
+  const v = document.querySelector('.view.active')?.id.replace('view-', '') || 'home';
+  const s = { v };
+  if (v === 'binder' && prefs.binderMode === 'sets' && setUI.open) s.set = setUI.open;
+  if (v === 'binder' && prefs.binderMode === 'binders' && binderUI.open) s.bdr = binderUI.open;
+  return s;
+}
+function navWrite(how, s, depth, prev) {
+  nav.state = { ...s, depth, prev };
+  window.history[how]({ nav: nav.state }, '');
+}
+function track() {
+  if (nav.queued) return;
+  nav.queued = true;
+  queueMicrotask(() => { nav.queued = false; if (!nav.moving) navSync(); });
+}
+function navSync() {
+  const s = navHere(), cur = nav.state;
+  if (navId(s) === navId(cur)) return;
+  const tab = TABS.includes(s.v) && !s.set && !s.bdr;
+  const want = s.v === 'home' ? 0 : tab ? 1 : cur.depth + 1;
+  if (want < cur.depth) { nav.moving = true; window.history.go(want - cur.depth); return; } // la suite dans popstate
+  if (want === cur.depth) return navWrite('replaceState', s, want, cur.prev);
+  window.history.replaceState({ nav: { ...cur, y: nav.y } }, '');
+  navWrite('pushState', s, want, navId(cur));
+}
+// Bouton « ← » de l'appli : revient dans l'historique si l'écran visé est juste derrière
+function navBack(target) {
+  if (nav.moving || nav.state.depth < 1 || (target && nav.state.prev !== target)) return false;
+  window.history.back();
+  return true;
+}
+async function navApply(s) {
+  document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+  if (s.v === 'binder') {
+    if (s.set) prefs.binderMode = 'sets';
+    if (s.bdr) prefs.binderMode = 'binders';
+    if (setUI.open !== (s.set ?? null)) { setUI.open = s.set ?? null; setUI.filter = 'all'; }
+    if (binderUI.open !== (s.bdr ?? null)) { binderUI.open = s.bdr ?? null; binderUI.filter = 'all'; }
+    markBinderMode();
+  }
+  showView(s.v, { focus: false });
+  if (s.v === 'binder') await renderBinder();
+  if (s.y) requestAnimationFrame(() => window.scrollTo({ top: s.y }));
+}
+window.history.scrollRestoration = 'manual';
+window.history.replaceState({ nav: nav.state }, '');
+window.addEventListener('scroll', () => { nav.y = window.scrollY; }, { passive: true });
+window.addEventListener('popstate', (e) => {
+  const s = e.state?.nav;
+  if (!s) return; // lien #/c/… : géré par route()
+  nav.state = s;
+  if (nav.moving) { nav.moving = false; return navSync(); }
+  navApply(s);
+});
+
+function markBinderMode() {
+  document.querySelectorAll('#binder-mode [data-m]').forEach((x) => x.classList.toggle('on', x.dataset.m === (prefs.binderMode || 'cards')));
+}
+
 function showView(v, { focus = true } = {}) {
   document.querySelectorAll('.view').forEach((el) => el.classList.toggle('active', el.id === `view-${v}`));
   document.querySelectorAll('.dock button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
@@ -3537,17 +3609,19 @@ function showView(v, { focus = true } = {}) {
   else if (prefs.binderMode === 'sets') renderBinder();
   if (v === 'add' && focus) setTimeout(() => $('#q').focus({ preventScroll: true }), 0);
   if (v === 'team') renderTeam();
+  track();
 }
 document.querySelectorAll('.dock button').forEach((b) => (b.onclick = () => { buzz(6); showView(b.dataset.view); }));
 document.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => showView(b.dataset.go)));
 $('#settings-btn').onclick = () => showView('settings');
 document.querySelectorAll('[data-ev]').forEach((b) => (b.onclick = () => openEv()));
-$('#ev-back').onclick = () => showView(evFrom);
+$('#ev-back').onclick = () => navBack() || showView(evFrom);
 document.querySelectorAll('[data-sorties]').forEach((b) => (b.onclick = () => openSorties()));
-$('#sorties-back').onclick = () => showView('home');
+$('#sorties-back').onclick = () => navBack() || showView('home');
 $('#share-btn').onclick = () => openShareSheet();
 $('#prof-back').onclick = () => {
-  if (location.hash.startsWith('#/c/')) window.history.replaceState(null, '', location.pathname);
+  if (location.hash.startsWith('#/c/')) window.history.replaceState(window.history.state, '', location.pathname);
+  if (navBack()) return;
   showView(viewState.from === 'team' ? 'team' : 'home');
 };
 window.addEventListener('hashchange', route);
@@ -3561,7 +3635,7 @@ $('#movers').onclick = openByUid;
 $('#binder').onclick = (e) => {
   if (prefs.binderMode === 'binders') {
     if (e.target.closest('[data-newbinder]')) return openBinderForm();
-    if (e.target.closest('[data-bback]')) { binderUI.open = null; binderUI.filter = 'all'; return renderBinders(); }
+    if (e.target.closest('[data-bback]')) { if (navBack('binder')) return; binderUI.open = null; binderUI.filter = 'all'; return renderBinders(); }
     if (e.target.closest('[data-bedit]')) return openBinderForm($('#binder')._b);
     if (e.target.closest('[data-bshare]')) return openBinderShare($('#binder')._b, $('#binder')._slots);
     const bb = e.target.closest('[data-binder]');
@@ -3583,7 +3657,7 @@ $('#binder').onclick = (e) => {
     el.classList.toggle('selected', selection.uids.has(u));
     return renderSelBar();
   }
-  if (e.target.closest('[data-back]')) { setUI.open = null; setUI.filter = 'all'; return renderSets(); }
+  if (e.target.closest('[data-back]')) { if (navBack('binder')) return; setUI.open = null; setUI.filter = 'all'; return renderSets(); }
   const setBtn = e.target.closest('[data-set]');
   if (setBtn) { setUI.open = setBtn.dataset.set; setUI.filter = 'all'; window.scrollTo({ top: 0 }); return renderSets(); }
   const f = e.target.closest('[data-f]');
@@ -3874,18 +3948,24 @@ async function openEv() {
 let sortiesData = null;
 const SORTIE_GAMES = { pokemon: 'Pokémon', 'pokemon-jp': 'Pokémon JP', 'one-piece': 'One Piece', gundam: 'Gundam', 'dbs-fw': 'Dragon Ball Fusion World', 'dbs-masters': 'Dragon Ball Masters' };
 const dayOf = (d) => new Date(`${d}T00:00:00`);
-function sortieWhen(d, today) {
-  const days = Math.round((dayOf(d) - dayOf(today)) / 864e5);
+const sortieName = (x) => x.fr || x.n;
+function sortieWhen(d) {
+  const days = Math.round((dayOf(d) - dayOf(localDay())) / 864e5);
   if (days === 0) return 'Aujourd’hui';
   if (days === 1) return 'Demain';
-  if (days > 1) return `Dans ${days} jours`;
-  return `Sortie le ${dayOf(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}`;
+  return days > 1 ? `Dans ${days} jours` : '';
 }
+async function loadSorties() {
+  sortiesData ??= await (await fetch('data/sorties.json', { cache: 'no-cache' })).json();
+  return sortiesData;
+}
+// jeux du calendrier que l'utilisateur collectionne (tous s'il n'a encore rien)
+const mySortieGames = () => ClasseurAlerts.gamesOf(collection);
 async function openSorties() {
   showView('sorties');
   if (!sortiesData) {
     $('#sorties-list').innerHTML = '<p class="empty">Chargement…</p>';
-    try { sortiesData = await (await fetch('data/sorties.json', { cache: 'no-cache' })).json(); } catch {
+    try { await loadSorties(); } catch {
       $('#sorties-list').innerHTML = '<p class="empty">Le calendrier n’est pas encore disponible. Il est mis à jour chaque nuit.</p>';
       return;
     }
@@ -3893,18 +3973,38 @@ async function openSorties() {
   renderSorties();
 }
 function renderSorties() {
-  const { items = [], today } = sortiesData;
+  const today = localDay();
+  const all = sortiesData.items ?? [];
+  const games = Object.keys(SORTIE_GAMES).filter((g) => all.some((x) => x.g === g));
+  if (prefs.sortieGame && !games.includes(prefs.sortieGame)) prefs.sortieGame = '';
+  $('#sorties-game').innerHTML = games.length > 1 ? [['', 'Tous'], ...games.map((g) => [g, SORTIE_GAMES[g]])].map(([g, l]) => `<button data-g="${g}" class="${g === (prefs.sortieGame ?? '') ? 'on' : ''}">${l}</button>`).join('') : '';
+  const items = all.filter((x) => !prefs.sortieGame || x.g === prefs.sortieGame);
   if (!items.length) { $('#sorties-list').innerHTML = '<p class="empty">Aucune sortie annoncée pour le moment.</p>'; return; }
   const row = (x) => {
-    const name = x.fr || x.n;
-    const sub = [SORTIE_GAMES[x.g] ?? x.g, x.fr && x.n !== x.fr ? x.n : ''].filter(Boolean).join(' · ');
-    return `<li class="sortie${x.d < today ? ' past' : ''}"><div><strong>${esc(name)}</strong><small>${esc(sub)}</small></div><span>${esc(sortieWhen(x.d, today))}</span></li>`;
+    const date = dayOf(x.d).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'long', ...(x.d.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }) });
+    const when = sortieWhen(x.d);
+    return `<li class="sortie${x.d < today ? ' past' : ''}"><div><strong>${esc(sortieName(x))}</strong><small>${esc([SORTIE_GAMES[x.g] ?? x.g, x.note].filter(Boolean).join(' · '))}</small></div><span>${esc(date)}${when ? `<small>${esc(when)}</small>` : ''}</span></li>`;
   };
   const upcoming = items.filter((x) => x.d >= today);
   const past = items.filter((x) => x.d < today).reverse();
   $('#sorties-list').innerHTML =
-    (upcoming.length ? `<h2 class="sortie-h">À venir</h2><ul class="sorties">${upcoming.map(row).join('')}</ul>` : '') +
-    (past.length ? `<h2 class="sortie-h">Récemment sorties</h2><ul class="sorties">${past.map(row).join('')}</ul>` : '') ;
+    `<h2 class="sortie-h">À venir</h2>${upcoming.length ? `<ul class="sorties">${upcoming.map(row).join('')}</ul>` : '<p class="hint">Rien d’annoncé pour ce jeu.</p>'}` +
+    (past.length ? `<h2 class="sortie-h">Récemment sorties</h2><ul class="sorties">${past.map(row).join('')}</ul>` : '');
+}
+$('#sorties-game').onclick = (e) => {
+  const b = e.target.closest('[data-g]');
+  if (!b) return;
+  prefs.sortieGame = b.dataset.g; savePrefs(); renderSorties();
+};
+// Accueil : la prochaine sortie parmi les jeux collectionnés
+async function renderNextSortie() {
+  const el = $('#next-sortie');
+  try {
+    const mine = mySortieGames();
+    const today = localDay();
+    const next = (await loadSorties()).items.find((x) => x.d >= today && !x.note && (!mine.size || mine.has(x.g)));
+    if (next) el.textContent = `${sortieName(next)} (${SORTIE_GAMES[next.g]}) : ${sortieWhen(next.d).toLowerCase()}`;
+  } catch {}
 }
 
 const evVerdict = (pct) => (pct >= 100 ? ['good', 'Vaut le coup'] : pct >= 70 ? ['mid', 'Correct'] : ['bad', 'À éviter']);
@@ -4074,7 +4174,27 @@ $('#install-banner-btn').onclick = installApp;
 $('#install-banner-close').onclick = () => { localStorage.setItem('classeur-install-hidden', '1'); renderInstall(); };
 bindFan();
 renderSources();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator) {
+  // Nouvelle version : on recharge tout de suite si l'utilisateur n'a encore rien touché, sinon on lui propose.
+  const had = !!navigator.serviceWorker.controller;
+  let touched = false;
+  window.addEventListener('pointerdown', () => { touched = true; }, { once: true, capture: true });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!had) return; // première installation
+    if (!touched && !document.querySelector('dialog[open]')) return location.reload();
+    $('#update-bar').classList.remove('hidden');
+  });
+  $('#update-bar').onclick = () => location.reload();
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    // appli laissée ouverte en arrière-plan : on cherche une mise à jour au retour, au plus une fois par heure
+    let checked = Date.now();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible' || Date.now() - checked < 3600e3) return;
+      checked = Date.now();
+      reg.update().catch(() => {});
+    });
+  }).catch(() => {});
+}
 // les alertes en arrière-plan : on renouvelle l'inscription à chaque ouverture
 if (alertOpts().notify && window.Notification?.permission === 'granted') navigator.serviceWorker?.ready.then((r) => r.periodicSync?.register('price-alerts', { minInterval: 12 * 3600e3 })).catch(() => {});
 if (navigator.storage?.persist) navigator.storage.persist();
@@ -4082,6 +4202,7 @@ if (navigator.storage?.persist) navigator.storage.persist();
 renderAll();
 await loadMeta();
 renderAll();
+renderNextSortie();
 // Mise à jour automatique des cotes à l'ouverture, au plus une fois toutes les 12 h
 const last = (await load('lastRefresh')) ?? 0;
 if (collection.length && Date.now() - last > 12 * 3600e3) refreshPrices({ silent: true });
