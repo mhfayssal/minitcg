@@ -723,3 +723,14 @@ span.cover-pack { width: auto; height: 172px; max-width: 150px; border-radius: 6
 .update-bar.hidden { display: none; }
 #binder-mode { display: flex; width: auto; }
 #binder-mode button { flex: 1 1 auto; padding-left: 6px; padding-right: 6px; }
+/* Coffrets */
+#ev-format { display: flex; width: auto; }
+#ev-format button { flex: 1 1 auto; padding-left: 5px; padding-right: 5px; }
+.ev-name small { display: block; font-size: 13px; font-weight: 500; letter-spacing: 0; color: var(--muted); margin-top: 1px; }
+.cof-pay { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; font-size: 14px; }
+.cof-pay > span { display: flex; align-items: center; gap: 6px; }
+.cof-pay button { width: 44px; height: 44px; flex: none; border-radius: 50%; border: 1px solid var(--line); background: var(--ink); color: var(--paper); font-size: 20px; }
+.cof-pay input { width: 68px; padding: 6px 2px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; color: inherit; font: inherit; font-size: 17px; font-weight: 700; text-align: right; }
+.cof-table td + td, .cof-table th + th { padding-left: 14px; white-space: nowrap; }
+.cof-table .tot td { font-weight: 700; }
+.ev-detail .btn { margin-top: 14px; }

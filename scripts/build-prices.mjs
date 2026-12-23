@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { setValue, packsIn, boxValue, tpFormatOf, BOX_MODELS } from './rentabilite.mjs';
 import { packOf, buildCovers } from './covers.mjs';
 import { pickSorties } from './sorties.mjs';
+import { buildCoffrets } from './coffrets.mjs';
 import { tmpdir } from 'node:os';
 
 const OUT = new URL('../public/data/', import.meta.url);
@@ -645,11 +646,33 @@ async function main() {
   } catch (e) { console.warn(`⚠ Couvertures indisponibles : ${e.message}`); }
   const ev = await buildProfitability(sealedType);
   await buildImageHashes(catalogs);
-  if (ev || otherEv.length) await writeFile(new URL('ev.json', OUT), JSON.stringify({ updated: meta.cardmarketUpdated ?? meta.updated, sets: [...(ev ?? []), ...otherEv] }));
+  if (ev || otherEv.length) await writeFile(new URL('ev.json', OUT), JSON.stringify({ updated: meta.cardmarketUpdated ?? meta.updated, sets: [...(ev ?? []), ...otherEv], coffrets: ev ? await coffretsOf(ev, sealedRows) : [] }));
   meta.games.sealed = { label: 'Scellé', cards: sealedRows.length };
   console.log(`✔ Scellé : ${sealedRows.length} produits au total`);
   await writeSorties();
   await writeFile(new URL('meta.json', OUT), JSON.stringify(meta, null, 2));
+}
+
+async function coffretsOf(ev, sealedRows) {
+  try {
+    const list = JSON.parse(await readFile(new URL('./coffrets.json', import.meta.url), 'utf8'));
+    const mep = new Map();
+    for (const [id, c] of cmInfo.cards) if (/^mep$/i.test(c.set)) mep.set(Number(id.split('-').pop()), { id, ...c });
+    const promoOf = (n) => {
+      const c = mep.get(n);
+      const g = c?.cm && cmGuide.get(c.cm);
+      return c ? { id: c.id, name: c.nameFr || c.name, price: r2(g?.trend) ?? r2(g?.avg) ?? r2(g?.['trend-holo']) } : null;
+    };
+    // produit scellé Cardmarket : le nom le plus court qui contient tous les mots, hors lots et cartons
+    const sealedOf = (words) => sealedRows
+      .filter((r) => String(r[0]).startsWith('cm-') && !/\b(case|set of|bundle|display)\b/i.test(r[1]) && words.split(' ').every((w) => new RegExp(`\\b${w}\\b`, 'i').test(r[1])))
+      .sort((a, b) => a[1].length - b[1].length)[0]?.[0] ?? null;
+    const { coffrets, skipped } = buildCoffrets(list, ev, promoOf, sealedOf);
+    console.log(`✔ Coffrets : ${coffrets.length} sur ${list.length}${skipped.length ? `, écartés : ${skipped.join(', ')}` : ''}`);
+    const nameOf = new Map(sealedRows.map((r) => [r[0], r[1]]));
+    for (const c of coffrets) console.log(`  ${c.id} | ${c.packs.map((p) => `${p.q} ${p.name}`).join(', ')} | promo ${c.promos.map((p) => `${p.id} ${p.name} ${p.price ?? '—'}`).join(' + ')} | scellé ${nameOf.get(c.sealed) ?? 'introuvable'}`);
+    return coffrets;
+  } catch (e) { console.warn(`⚠ Coffrets indisponibles : ${e.message}`); return []; }
 }
 
 // Calendrier : extensions déjà sorties depuis 45 jours et extensions à venir (TCGplayer + TCGdex FR/EN)

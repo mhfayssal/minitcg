@@ -3931,6 +3931,7 @@ let evData = null;
 let evFrom = 'add';
 let evOpen = null;
 const EV_FORMATS = { booster: 'Booster', display: 'Display', etb: 'ETB', bundle: 'Bundle' };
+const coffretPaid = new Map(); // prix vu en magasin, le temps de la visite
 async function openEv() {
   evFrom = document.querySelector('.view.active')?.id.replace('view-', '') || 'add';
   if (evFrom === 'ev') evFrom = 'add';
@@ -4021,14 +4022,17 @@ function renderEv() {
     prefs.evGame = b.dataset.g; evOpen = null; savePrefs(); renderEv();
   };
   const fmts = Object.keys(EV_FORMATS).filter((f) => sets.some((x) => x.formats[f]));
+  if (prefs.evGame === 'pokemon' && evData.coffrets?.length) fmts.push('coffret');
   if (!fmts.includes(prefs.evFormat)) prefs.evFormat = fmts[0] ?? 'booster';
   const f = prefs.evFormat;
-  $('#ev-format').innerHTML = fmts.map((k) => `<button data-f="${k}" class="${k === f ? 'on' : ''}" role="tab" aria-selected="${k === f}">${EV_FORMATS[k]}</button>`).join('');
+  $('#ev-format').innerHTML = fmts.map((k) => `<button data-f="${k}" class="${k === f ? 'on' : ''}" role="tab" aria-selected="${k === f}">${EV_FORMATS[k] ?? 'Coffrets'}</button>`).join('');
   $('#ev-format').onclick = (e) => {
     const b = e.target.closest('[data-f]');
     if (!b) return;
     prefs.evFormat = b.dataset.f; savePrefs(); renderEv();
   };
+  $('#ev-intro').textContent = f === 'coffret' ? 'La promo et la valeur moyenne des boosters, comparées au prix du coffret.' : EV_INTRO;
+  if (f === 'coffret') return renderCoffrets();
   const rows = sets.filter((x) => x.formats[f]).map((x) => ({ ...x, fm: x.formats[f], pct: Math.round((x.ev / x.formats[f].perPack) * 100) }))
     .sort((a, b) => b.pct - a.pct);
   const upd = evData.updated ? new Date(evData.updated).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }) : '';
@@ -4048,6 +4052,55 @@ function renderEv() {
     </article>`;
   }).join('') + `<p class="hint ev-foot">${prefs.evGame === 'pokemon' ? `Cotes Cardmarket${upd ? ` du ${upd}` : ''}` : 'Cotes TCGplayer converties en euros, version anglaise'}. Les taux de tirage ne sont pas publiés par Pokémon : ce sont des estimations faites sur des milliers d’ouvertures, donc des moyennes. La valeur des cartes est celle de la revente : revendre des communes demande du temps.</p>`;
 }
+const EV_INTRO = $('#ev-intro').textContent;
+// Coffret : value = cartes obtenues en moyenne, apart = mêmes boosters et promo achetés séparément
+function coffretCalc(x) {
+  const promo = x.promos.reduce((a, p) => a + (p.price ?? 0), 0);
+  const sum = (k) => x.packs.reduce((a, p) => a + p.q * p[k], promo);
+  const value = sum('ev'), apart = sum('unit');
+  const paid = coffretPaid.get(x.id) ?? x.price;
+  const good = apart * 0.96, max = apart * 1.08;
+  return { value, apart, paid, good, max, pct: Math.round((value / paid) * 100), verdict: paid < good ? ['good', 'Bonne affaire'] : paid <= max ? ['mid', 'Prix juste'] : ['bad', 'Moins cher à part'] };
+}
+function renderCoffrets() {
+  // l'ordre suit le prix public : il ne bouge pas pendant qu'on règle le prix en magasin
+  const list = evData.coffrets.map((x) => ({ x, r: x.price / coffretCalc(x).apart })).sort((a, b) => a.r - b.r).map((o) => o.x);
+  const cents = (v) => v.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
+  $('#ev-list').innerHTML = list.map((x) => {
+    const k = coffretCalc(x);
+    const open = evOpen === x.id;
+    const nb = x.packs.reduce((a, p) => a + p.q, 0);
+    const uncoted = x.promos.some((p) => !p.price);
+    const line = (n, a, b) => `<tr><td>${n}</td><td>${cents(a)}</td><td>${cents(b)}</td></tr>`;
+    return `<article class="ev-item ${open ? 'open' : ''}" data-id="${esc(x.id)}">
+      <button class="ev-sum" aria-expanded="${open}">
+        <span class="ev-name">${esc(x.name)}<small>${esc(x.v)}</small></span><span class="ev-chip ${k.verdict[0]}">${k.verdict[1]}</span>
+        <span class="ev-sub">${cents(k.paid)}${coffretPaid.has(x.id) ? ' en magasin' : x.seen ? ' constatés en boutique' : ' au prix public'} · ${nb} boosters et ${x.promos.length} promo${x.promos.length > 1 ? 's' : ''}</span>
+        <span class="ev-meter"><span class="${evVerdict(k.pct)[0]}" style="width:${Math.min(100, k.pct / 2)}%"></span><i></i></span>
+        <span class="ev-facts"><span><b>${k.pct} %</b> rentabilité</span><span>Acheté à part : <b>${cents(k.apart)}</b></span></span>
+        ${uncoted ? '<span class="ev-sub">Promo pas encore cotée : comptée à 0 €</span>' : ''}
+      </button>
+      ${open ? `<div class="ev-detail">
+        <div class="cof-pay"><label for="cof-price">Prix en magasin</label><span><button type="button" data-step="-1" aria-label="Un euro de moins">−</button><input id="cof-price" inputmode="decimal" enterkeyhint="done" autocomplete="off" value="${k.paid.toFixed(2).replace('.', ',')}"><b>€</b><button type="button" data-step="1" aria-label="Un euro de plus">+</button></span></div>
+        <p class="hint">Bonne affaire en dessous de <b>${Math.floor(k.good)} €</b>. Au-dessus de ${Math.ceil(k.max)} €, mieux vaut acheter les boosters et la promo séparément.</p>
+        <h3>Ce qu’il y a dedans</h3>
+        <table class="ev-table cof-table"><thead><tr><th></th><th>Valeur</th><th>À part</th></tr></thead><tbody>
+          ${x.promos.map((p) => (p.price ? line(`Promo ${esc(p.name || x.v)}`, p.price, p.price) : `<tr><td>Promo ${esc(p.name || x.v)}</td><td>—</td><td>—</td></tr>`)).join('')}
+          ${x.packs.map((p) => line(`${p.q} × ${esc(p.name)}`, p.q * p.ev, p.q * p.unit)).join('')}
+          <tr class="tot"><td>Total</td><td>${cents(k.value)}</td><td>${cents(k.apart)}</td></tr></tbody></table>
+        ${x.sealed ? '<button type="button" class="btn ghost wide" data-cofadd="1">Ajouter à mon scellé</button>' : ''}
+      </div>` : ''}
+    </article>`;
+  }).join('') + '<p class="hint ev-foot">« Valeur » : ce que tu récupères en cartes, en moyenne. « À part » : le prix des mêmes boosters et de la promo sur Cardmarket, hors frais de port. Accessoires, carte géante et code en ligne ne sont pas comptés.</p>';
+}
+function setCoffretPrice(id, v) {
+  if (v > 0 && v < 10000) coffretPaid.set(id, Math.round(v * 100) / 100);
+  renderCoffrets();
+}
+$('#ev-list').addEventListener('change', (e) => {
+  if (e.target.id === 'cof-price') setCoffretPrice(e.target.closest('[data-id]').dataset.id, parseFloat(e.target.value.replace(/\s/g, '').replace(',', '.')));
+});
+$('#ev-list').addEventListener('keydown', (e) => { if (e.target.id === 'cof-price' && e.key === 'Enter') e.target.blur(); });
 function evDetail(x) {
   return `<div class="ev-detail">
     <h3>Les cartes qui font la valeur</h3>
@@ -4070,6 +4123,16 @@ $('#ev-list').onclick = async (e) => {
       if (row) return addFromResult(rowFromIndex(src, row));
     } catch {}
     return toast('Carte introuvable dans le catalogue');
+  }
+  const cof = e.target.closest('[data-step], [data-cofadd]');
+  if (cof) {
+    const x = evData.coffrets.find((c) => c.id === cof.closest('[data-id]').dataset.id);
+    if (cof.dataset.step) { const s = Number(cof.dataset.step); setCoffretPrice(x.id, coffretCalc(x).paid + s); $(`#ev-list [data-step="${s}"]`)?.focus({ preventScroll: true }); return; }
+    try {
+      const row = (await loadIndex('sealed')).cards.find((r) => r[0] === x.sealed);
+      if (row) return addFromResult(rowFromIndex('sealed', row));
+    } catch {}
+    return toast('Produit introuvable dans le catalogue');
   }
   const item = e.target.closest('.ev-sum');
   if (!item) return;

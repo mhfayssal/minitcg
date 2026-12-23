@@ -20,7 +20,8 @@ PWA de suivi de collection TCG (Pokémon FR/EN/JP/CN, One Piece, Gundam, Dragon 
 - `public/importer.js` (CSV, listes), `scan.js` et `phash.js` (scan), `sync.js` et `social.js` (Firebase), `dex.js` (Pokédex).
 - `scripts/build-prices.mjs` : chaque nuit, écrit `public/data/*.json` (non versionné). `covers.mjs`, `rentabilite.mjs`, `sorties.mjs` en dépendent.
 - `scripts/sorties-fr.json` : dates françaises officielles Pokémon, **tenues à la main** (aucune source gratuite). À compléter à chaque annonce ; `note` = événement qui n'est pas la sortie.
+- `scripts/coffrets.json` : contenu des coffrets de « Ça vaut le coup ? », **tenu à la main** (boosters par extension, numéros MEP). Le journal du build affiche les promos et produits scellés retrouvés.
 - Ligne de catalogue : `[id, nom, set, numéro, rareté, prix, alias, image, abrégé, tendance]`.
 
 ## Pistes ouvertes
-- Coffrets dans « Ça vaut le coup ? » (promo + valeur moyenne des boosters), carte des signalements en magasin (maquette d'abord), publication Play Store.
+- Carte des signalements en magasin (maquette d'abord), publication Play Store.

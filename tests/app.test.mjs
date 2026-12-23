@@ -22,7 +22,12 @@ const DATA = {
   'pokemon-jp': { currency: 'USD', cards: cards('M7: Aura Seeker', 'JP') },
   covers: {},
   sorties: { items: [{ g: 'pokemon', n: 'P', fr: 'Méga-Évolution – Poings Fluides', d: day(-3) }, { g: 'one-piece', n: 'OP19: Come In, World', d: day(1) }, { g: 'pokemon', n: 'Q', fr: 'Extension Future', d: day(12), note: 'Avant-premières en boutique' }, { g: 'pokemon', n: 'Q', fr: 'Extension Future', d: day(26) }] },
-  ev: { updated: new Date().toISOString(), sets: [{ id: 'a', name: 'Extension Alpha', ev: 2.83, hit: { 20: 0.0186, 50: 0.009 }, chase: [{ id: 'Extension Alpha-90', name: LONG, rarity: 'SAR', price: 213.4, oneIn: 900 }], byRarity: [{ label: 'Illustration spéciale rare', cards: 10, avg: 90, oneIn: 80 }], formats: { booster: { price: 4.98, packs: 1, perPack: 4.98, name: 'B' }, display: { price: 170.28, packs: 36, perPack: 4.73, name: 'D' } } }] },
+  ev: { updated: new Date().toISOString(), sets: [{ id: 'a', name: 'Extension Alpha', ev: 2.83, hit: { 20: 0.0186, 50: 0.009 }, chase: [{ id: 'Extension Alpha-90', name: LONG, rarity: 'SAR', price: 213.4, oneIn: 900 }], byRarity: [{ label: 'Illustration spéciale rare', cards: 10, avg: 90, oneIn: 80 }], formats: { booster: { price: 4.98, packs: 1, perPack: 4.98, name: 'B' }, display: { price: 170.28, packs: 36, perPack: 4.73, name: 'D' }, etb: { price: 58, packs: 9, perPack: 6.44, name: 'E' }, bundle: { price: 35, packs: 6, perPack: 5.83, name: 'F' } } }],
+    coffrets: [
+      { id: 'lune', name: 'Pokébox Méga Clair de Lune', v: 'Méga-Ectoplasma-ex', price: 25.99, packs: [{ name: 'Chaos Ascendant', q: 2, ev: 2.31, unit: 4.71 }, { name: 'Équilibre Parfait', q: 1, ev: 2.7, unit: 5.06 }, { name: 'Faille Paradoxe', q: 1, ev: 2.09, unit: 5.49 }], promos: [{ id: 'mep-073', name: 'Méga-Ectoplasma-ex', price: 5.16 }], sealed: 'cm-1' },
+      { id: 'upc', name: 'Collection Ultra-Premium', v: 'Méga-Dracaufeu X-ex', price: 159.99, packs: [{ name: 'Flammes Fantasmagoriques', q: 18, ev: 4.6, unit: 6.15 }], promos: [{ id: null, name: '', price: null }], sealed: null },
+    ] },
+  sealed: { currency: 'EUR', cards: [['cm-1', 'Mega Moonlit Tin: Mega Gengar ex', 'Tins', 'Pokébox', 'pokemon', { normal: 27.5 }, '', '', '', [27, 28]]] },
 };
 const own = [fr, DATA['pokemon-jp'].cards].flatMap((list, k) => list.filter((_, i) => i % 3 === 0).map((r, i) => ({
   uid: `u${k}-${i}`, list: i % 9 === 4 ? 'wish' : 'owned', source: k ? 'pokemon-jp' : 'pokemon-fr', refId: r[0], name: r[1], set: r[2], number: r[3], rarity: r[4], game: 'Pokémon', lang: k ? 'JP' : 'FR',
@@ -99,6 +104,7 @@ test('aucun écran ne déborde', async () => {
   assert.equal(await pg.locator('.top-item').count(), 10);
   await click(pg, '.dock [data-view=home]');
   await click(pg, '[data-ev]'); await pg.waitForSelector('.ev-sum'); await click(pg, '.ev-sum'); await check('rentabilite');
+  await click(pg, '#ev-format [data-f=coffret]'); assert.ok(await fits(pg, '#ev-format'), 'formats'); await click(pg, '[data-id=lune] .ev-sum'); await check('coffrets');
   await click(pg, '#ev-back'); await click(pg, '[data-sorties]'); await pg.waitForSelector('.sortie'); await check('sorties');
   await click(pg, '#sorties-back'); await click(pg, '#settings-btn'); await check('reglages');
   await click(pg, '#export'); await check('export'); await pg.evaluate(() => document.querySelector('#sheet').close());
@@ -159,6 +165,31 @@ test('le calendrier filtre par jeu et l’accueil annonce la prochaine sortie', 
   await click(pg, '#sorties-game [data-g=one-piece]');
   assert.match(await pg.innerText('#sorties-list'), /OP19[\s\S]*Demain/);
   assert.equal(await pg.locator('.sortie').count(), 1);
+});
+
+test('coffrets : le verdict suit le prix en magasin, puis le coffret part dans le scellé', async () => {
+  const pg = await open();
+  await click(pg, '[data-ev]'); await pg.waitForSelector('.ev-sum');
+  await click(pg, '#ev-format [data-f=coffret]');
+  const lune = pg.locator('[data-id=lune]');
+  const chip = () => lune.locator('.ev-chip').innerText();
+  assert.equal(await chip(), 'Prix juste');
+  assert.match(await lune.innerText(), /56 % rentabilité[\s\S]*25,13/);
+  assert.match(await pg.innerText('[data-id=upc]'), /pas encore cotée/);
+  await click(pg, '[data-id=lune] .ev-sum');
+  await pg.fill('#cof-price', '22,99'); await pg.press('#cof-price', 'Enter');
+  assert.equal(await chip(), 'Bonne affaire');
+  for (let i = 0; i < 5; i++) await click(pg, '[data-step="1"]');
+  assert.equal(await pg.inputValue('#cof-price'), '27,99');
+  assert.equal(await chip(), 'Moins cher à part');
+  await pg.fill('#cof-price', 'abc'); await pg.press('#cof-price', 'Enter');
+  assert.equal(await pg.inputValue('#cof-price'), '27,99');
+  await click(pg, '[data-cofadd]'); await pg.waitForSelector('#dlg[open]');
+  assert.match(await pg.innerText('#dlg'), /Moonlit/);
+  await pg.evaluate(() => document.querySelector('#dlg').close());
+  await click(pg, '#ev-format [data-f=booster]');
+  assert.match(await pg.innerText('#ev-intro'), /taux de tirage/);
+  assert.deepEqual(pg.errors, []);
 });
 
 test('nouvelle version : rechargement seul si rien n’a été touché, bouton sinon ; prix lisibles hors ligne', async () => {

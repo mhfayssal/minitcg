@@ -1,7 +1,7 @@
 importScripts('alerts.js');
 
 // Cache de l'appli pour un usage hors-ligne. Incrémente VERSION à chaque modif du front.
-const VERSION = 'v42';
+const VERSION = 'v43';
 const DATA = 'classeur-data'; // prix et catalogues : gardés d'une version à l'autre
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'scan.js', 'phash.js', 'dex.js', 'alerts.js', 'importer.js', 'pokedex.json', 'sync.js', 'social.js', 'manifest.webmanifest', 'icons/icon.svg'];
 

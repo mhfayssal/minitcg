@@ -1,0 +1,16 @@
+[
+  {"id": "puissances-dracolosse", "n": "Pokébox Méga Puissances", "v": "Méga-Dracolosse-ex", "d": "2026-08-28", "price": 25.99, "packs": {"me05": 2, "me04": 2}, "promo": [91], "en": "mega forces dragonite"},
+  {"id": "puissances-darkrai", "n": "Pokébox Méga Puissances", "v": "Méga-Darkrai-ex", "d": "2026-08-28", "price": 25.99, "packs": {"me05": 2, "me04": 2}, "promo": [90], "en": "mega forces darkrai"},
+  {"id": "puissances-zeraora", "n": "Pokébox Méga Puissances", "v": "Méga-Zeraora-ex", "d": "2026-08-28", "price": 25.99, "packs": {"me05": 2, "me04": 2}, "promo": [89], "en": "mega forces zeraora"},
+  {"id": "premium-amphinobi", "n": "Collection Premium", "v": "Méga-Amphinobi-ex", "d": "2026-07-03", "price": 49.99, "packs": {"me04": 3, "me03": 2, "sv03": 2, "me02": 1}, "promo": [81], "en": "mega greninja premium"},
+  {"id": "clairdelune-ectoplasma", "n": "Pokébox Méga Clair de Lune", "v": "Méga-Ectoplasma-ex", "d": "2026-06-05", "price": 25.99, "packs": {"me04": 2, "me03": 1, "sv04": 1}, "promo": [73], "en": "moonlit gengar"},
+  {"id": "clairdelune-melodelfe", "n": "Pokébox Méga Clair de Lune", "v": "Méga-Mélodelfe-ex", "d": "2026-06-05", "price": 25.99, "packs": {"me04": 2, "me03": 1, "sv04": 1}, "promo": [72], "en": "moonlit clefable"},
+  {"id": "premium-zygarde", "n": "Collection Premium", "v": "Méga-Zygarde-ex", "d": "2026-05-01", "price": 49.99, "packs": {"me03": 4, "me02": 2, "sv02": 2}, "promo": [71], "en": "mega zygarde premium"},
+  {"id": "heros-meganium", "n": "Coffret Héros Transcendants", "v": "Méga-Méganium-ex", "d": "2026-04-24", "price": 31.9, "packs": {"me02.5": 4}, "promo": [34], "en": "mega meganium box", "seen": true},
+  {"id": "heros-roitiflam", "n": "Coffret Héros Transcendants", "v": "Méga-Roitiflam-ex", "d": "2026-04-24", "price": 31.9, "packs": {"me02.5": 4}, "promo": [35], "en": "mega emboar box", "seen": true},
+  {"id": "heros-aligatueur", "n": "Coffret Héros Transcendants", "v": "Méga-Aligatueur-ex", "d": "2026-04-24", "price": 31.9, "packs": {"me02.5": 4}, "promo": [36], "en": "mega feraligatr box", "seen": true},
+  {"id": "dracaufeu-x", "n": "Pokébox Méga-Dracaufeu", "v": "Méga-Dracaufeu X-ex", "d": "2026-02-20", "price": 25.99, "packs": {"me02": 2, "me01": 1, "sv03": 1}, "promo": [29], "en": "charizard x tin"},
+  {"id": "dracaufeu-y", "n": "Pokébox Méga-Dracaufeu", "v": "Méga-Dracaufeu Y-ex", "d": "2026-02-20", "price": 25.99, "packs": {"me02": 2, "me01": 1, "sv03": 1}, "promo": [30], "en": "charizard y tin"},
+  {"id": "premium-florizarre", "n": "Collection Premium", "v": "Méga-Florizarre-ex", "d": "2025-11-14", "price": 49.99, "packs": {"me01": 2, "sv09": 2, "sv04": 2, "sv03": 2}, "promo": [13], "en": "mega venusaur premium"},
+  {"id": "upc-dracaufeu-x", "n": "Collection Ultra-Premium", "v": "Méga-Dracaufeu X-ex", "d": "2025-11-14", "price": 159.99, "packs": {"me02": 4, "me01": 4, "sv10": 4, "sv09": 4, "sv08": 2}, "promo": [23, 24], "en": "charizard x ultra premium"}
+]
