@@ -81,6 +81,23 @@ service cloud.firestore {
       );
     }
 
+    // Signalements en magasin : partagés entre les membres d'une team, un document par magasin.
+    match /teams/{tid}/spots/{sid} {
+      function okSpot(d) {
+        return d.keys().hasOnly(['shop', 'items', 'by', 'last', 'name', 'at', 'ok', 'out'])
+          && d.last == request.auth.uid
+          && d.by is string && d.by.size() <= 128
+          && d.name is string && d.name.size() <= 60
+          && d.at is number && d.at <= request.time.toMillis() + 300000
+          && d.shop is map && d.shop.n is string && d.shop.n.size() <= 80
+          && d.items is list && d.items.size() <= 30
+          && d.ok is map && d.ok.size() <= 30
+          && d.out is bool;
+      }
+      allow read, delete: if signedIn() && isMember(tid);
+      allow create, update: if signedIn() && isMember(tid) && okSpot(request.resource.data);
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

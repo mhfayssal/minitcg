@@ -5,6 +5,7 @@ import { createSync, publicCard } from './sync.js';
 import * as social from './social.js';
 import { makeDex, GEN_LABELS } from './dex.js';
 import { scoreRow } from './importer.js';
+import { createRadar } from './radar.js';
 import './alerts.js';
 const { ClasseurAlerts } = globalThis;
 const { computeAlerts, alertText, localDay } = ClasseurAlerts;
@@ -3609,6 +3610,7 @@ function showView(v, { focus = true } = {}) {
   else if (prefs.binderMode === 'sets') renderBinder();
   if (v === 'add' && focus) setTimeout(() => $('#q').focus({ preventScroll: true }), 0);
   if (v === 'team') renderTeam();
+  if (v === 'radar') radar.open();
   track();
 }
 document.querySelectorAll('.dock button').forEach((b) => (b.onclick = () => { buzz(6); showView(b.dataset.view); }));
@@ -3617,6 +3619,8 @@ $('#settings-btn').onclick = () => showView('settings');
 document.querySelectorAll('[data-ev]').forEach((b) => (b.onclick = () => openEv()));
 $('#ev-back').onclick = () => navBack() || showView(evFrom);
 document.querySelectorAll('[data-sorties]').forEach((b) => (b.onclick = () => openSorties()));
+document.querySelectorAll('[data-radar]').forEach((b) => (b.onclick = () => showView('radar')));
+$('#radar-back').onclick = () => navBack() || showView('home');
 $('#sorties-back').onclick = () => navBack() || showView('home');
 $('#share-btn').onclick = () => openShareSheet();
 $('#prof-back').onclick = () => {
@@ -3932,13 +3936,14 @@ let evFrom = 'add';
 let evOpen = null;
 const EV_FORMATS = { booster: 'Booster', display: 'Display', etb: 'ETB', bundle: 'Bundle' };
 const coffretPaid = new Map(); // prix vu en magasin, le temps de la visite
+const loadEv = async () => (evData ??= await (await fetch('data/ev.json', { cache: 'no-cache' })).json());
 async function openEv() {
   evFrom = document.querySelector('.view.active')?.id.replace('view-', '') || 'add';
   if (evFrom === 'ev') evFrom = 'add';
   showView('ev');
   if (!evData) {
     $('#ev-list').innerHTML = '<p class="empty">Chargement…</p>';
-    try { evData = await (await fetch('data/ev.json', { cache: 'no-cache' })).json(); } catch {
+    try { await loadEv(); } catch {
       $('#ev-list').innerHTML = '<p class="empty">Le calcul n’est pas encore disponible. Il est mis à jour chaque nuit, reviens demain.</p>';
       return;
     }
@@ -4209,6 +4214,20 @@ function renderAccount({ state, user, at, message } = {}) {
   };
 }
 
+const radar = createRadar({
+  $, esc, toast, eur, prefs, savePrefs, norm, loadTeams, loadEv, loadCovers, packHTML, copyText,
+  user: () => sync?.user, me: () => myIdentity().name, signIn: doSignIn, showView,
+  coffretApart: (c) => coffretCalc(c).apart,
+  back: () => navBack('radar') || showView('radar'),
+});
+let radarUid;
+function radarState(st) { // connexion, déconnexion : on recharge ce que voit la team
+  const u = st.user?.uid ?? null;
+  if (u === radarUid) return;
+  radarUid = u;
+  if ($('#view-radar').classList.contains('active')) radar.open();
+  radar.homeHint();
+}
 sync = createSync({
   getCollection: () => collection,
   getHistory: () => history,
@@ -4221,7 +4240,7 @@ sync = createSync({
     renderAll();
     if (info?.first) toast(info.added > 0 ? `${info.added} carte${info.added > 1 ? 's' : ''} récupérée${info.added > 1 ? 's' : ''} depuis ton compte` : 'Classeur sauvegardé sur ton compte');
   },
-  onState: (st) => { renderAccount(st); onAccountState(st); renderMe(); },
+  onState: (st) => { renderAccount(st); onAccountState(st); renderMe(); radarState(st); },
   project: (c) => (c.list === 'sold' ? null : publicCard(c, unitEur(c))), // les ventes restent privées
   getProfile: () => { const me = myIdentity(); return { stats: profileStats(), name: me.name, avatar: me.avatar }; },
 });

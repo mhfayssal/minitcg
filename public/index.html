@@ -55,6 +55,7 @@
       </div>
       <button type="button" id="sold-fact" class="sold-fact hidden"></button>
       <div class="panel alerts-panel hidden" id="alerts"></div>
+      <button type="button" class="ev-cta" data-radar="1"><span><strong>En magasin</strong><small id="radar-hint">Signale les arrivages à ta team, vois ce qu’elle a repéré</small></span><span aria-hidden="true">›</span></button>
       <button type="button" class="ev-cta" data-ev="1"><span><strong>Quels boosters valent le coup ?</strong><small>Rentabilité des extensions Pokémon, d’après les cotes du jour</small></span><span aria-hidden="true">›</span></button>
       <button type="button" class="ev-cta" data-sorties="1"><span><strong>Prochaines sorties</strong><small id="next-sortie">Dates des extensions Pokémon, One Piece, Gundam et Dragon Ball</small></span><span aria-hidden="true">›</span></button>
 
@@ -146,6 +147,22 @@
       <div class="seg" id="ev-format" role="tablist" aria-label="Format"></div>
       <p class="hint ev-intro" id="ev-intro">Valeur moyenne des cartes d’un booster, calculée avec les taux de tirage estimés par les collectionneurs et les cotes Cardmarket du jour. À 100 %, tu récupères en cartes ce que tu as payé.</p>
       <div id="ev-list"></div>
+    </section>
+
+    <section id="view-radar" class="view" aria-labelledby="radar-title">
+      <header class="page-head ev-head">
+        <button id="radar-back" class="icon-btn" aria-label="Retour">←</button>
+        <h1 id="radar-title">Autour de toi</h1>
+      </header>
+      <div id="radar-body"></div>
+    </section>
+
+    <section id="view-radar-report" class="view" aria-labelledby="rr-title">
+      <header class="page-head ev-head rr-head">
+        <button id="rr-back" class="icon-btn" aria-label="Retour">←</button>
+        <div><h1 id="rr-title">Tu vois quoi ?</h1><p id="rr-sub" class="hint"></p></div>
+      </header>
+      <div id="rr-body"></div>
     </section>
 
     <section id="view-sorties" class="view" aria-labelledby="sorties-title">
