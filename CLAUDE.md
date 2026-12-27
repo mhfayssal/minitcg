@@ -19,6 +19,8 @@ PWA de suivi de collection TCG (Pokémon FR/EN/JP/CN, One Piece, Gundam, Dragon 
 - `public/alerts.js` : règles d'alertes, partagées avec `sw.js` (notifications quotidiennes, Android installé seulement).
 - `public/importer.js` (CSV, listes), `scan.js` et `phash.js` (scan), `sync.js` et `social.js` (Firebase), `dex.js` (Pokédex).
 - `public/radar.js` : « En magasin » (carte des signalements), 48 h de vie. Team : `teams/{id}/spots`. Public : `zones/{case}/reports`, un document par magasin et par personne (auteur = empreinte de l'uid), regroupés par `gatherReports` ; compteur `quotas/{uid}`, 40 par jour. Carte Leaflet (`public/vendor/`), tuiles et magasins OpenStreetMap, adresses data.geopf.fr. Toute modif de `firestore.rules` doit être collée à la main dans la console Firebase.
+- `public/opening.js` : mode « Ouverture » (booster carte par carte) ; `PackReader` décide quand une carte est reconnue, `PackScanner` (`scan.js`) tient la caméra. L'extension est choisie avant, la comparaison se limite à ses cartes. Brouillon dans IndexedDB (`opening`).
+- `public/phash.js` : le calcul doit rester identique au bit près (empreintes du catalogue en cache) ; sinon changer `V` dans `scripts/hashes.mjs`.
 - `scripts/build-prices.mjs` : chaque nuit, écrit `public/data/*.json` (non versionné). `covers.mjs`, `rentabilite.mjs`, `sorties.mjs` en dépendent.
 - `scripts/sorties-fr.json` : dates françaises officielles Pokémon, **tenues à la main** (aucune source gratuite). À compléter à chaque annonce ; `note` = événement qui n'est pas la sortie.
 - `scripts/coffrets.json` : contenu des coffrets de « Ça vaut le coup ? », **tenu à la main** (boosters par extension, numéros MEP). Le journal du build affiche les promos et produits scellés retrouvés.

@@ -805,3 +805,35 @@ span.cover-pack { width: auto; height: 172px; max-width: 150px; border-radius: 6
 .rr-who .rr-teams { margin: 0; padding: 0; } .rr-who .rr-teams button { flex: 1 0 auto; } .rr-who .hint { margin: 0; font-size: 13px; }
 .rr-who label { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 0 12px; border-radius: 12px; background: var(--ink); font-size: 14px; } .rr-who label span { flex: none; color: var(--muted); }
 .rr-who input { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: 700 16px var(--font); } .rr-who input::placeholder { font-weight: 400; font-size: 13px; }
+
+/* ---------- Ouverture de booster ---------- */
+/* le cadre prend la hauteur laissée libre entre les boutons du haut et le bandeau */
+.opening { --op-h: min(97vw, calc(100dvh - 340px - env(safe-area-inset-top) - env(safe-area-inset-bottom))); }
+.opening .scan-frame { top: calc(env(safe-area-inset-top) + 72px + var(--op-h) / 2); height: var(--op-h); width: auto; }
+.opening .scan-frame.hit { outline: 4px solid var(--up); }
+.opening .scan-frame.good { outline: 5px solid #ffe6a3; }
+.op-now { position: absolute; left: 50%; top: 62%; transform: translate(-50%, -50%); white-space: nowrap; font-size: 34px; font-weight: 800; color: #ffe6a3; background: rgba(23,21,42,.86); border-radius: 14px; padding: 4px 16px; }
+.op-now:empty { display: none; }
+.op-title { align-self: center; flex: 1; min-width: 0; padding: 0 10px; text-align: center; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 8px #000; }
+.op-tag { position: absolute; left: 0; right: 0; margin: 0; padding: 0 20px; text-align: center; font-weight: 600; text-shadow: 0 1px 8px #000; top: calc(env(safe-area-inset-top) + 82px + var(--op-h)); }
+.op-tag.ok { color: var(--up); } .op-tag.warn { color: #ffe6a3; }
+.op-bar { position: absolute; left: 0; right: 0; bottom: 0; background: var(--ink); border-radius: 20px 20px 0 0; padding: 10px 14px calc(12px + env(safe-area-inset-bottom)); }
+#op-more { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); white-space: nowrap; }
+.op-reel { display: flex; gap: 6px; overflow-x: auto; min-height: 66px; scrollbar-width: none; }
+.op-mini { flex: none; width: 44px; text-align: center; }
+.op-mini img, .op-mini em { display: grid; place-items: center; width: 44px; height: 50px; object-fit: cover; object-position: top; border-radius: 5px; background: var(--sleeve-2); font: 500 11px var(--font); overflow: hidden; }
+.op-mini b { font-size: 11px; font-weight: 600; white-space: nowrap; } .op-mini.good b { color: #ffe6a3; }
+.op-tot { display: flex; justify-content: space-between; align-items: center; margin: 4px 0 8px; }
+.op-tot small { display: block; color: var(--muted); } .op-tot small.up { color: var(--up); } .op-tot strong { font-size: 28px; }
+.op-acts { display: flex; gap: 8px; } .op-acts .btn { flex: 1; padding-left: 8px; padding-right: 8px; }
+.op-setup #op-q { width: 100%; }
+.op-sets { max-height: 34dvh; overflow-y: auto; margin: 8px 0 12px; border: 1px solid var(--line); border-radius: 14px; padding: 4px; }
+.op-sets .hint { padding: 0 10px; }
+.op-set { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; min-height: 44px; border: 0; background: none; color: var(--paper); font: inherit; text-align: left; padding: 8px 10px; border-radius: 10px; }
+.op-set small { color: var(--muted); flex: none; } .op-set.on { background: var(--paper); color: var(--ink); } .op-set.on small { color: inherit; }
+.op-draft { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--sleeve-2); border-radius: 14px; padding: 12px; margin-bottom: 10px; } .op-draft small { display: block; color: var(--muted); }
+.op-sum { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 6px; } .op-sum b { font-size: 34px; }
+.op-check { font-size: 12px; font-weight: 600; color: #ffe6a3; }
+.rows li.op-edit { display: block; cursor: default; }
+.op-qty { display: flex; align-items: center; gap: 12px; } .op-qty .btn { min-width: 44px; min-height: 44px; } .op-qty .danger { margin-left: auto; }
+.op-setup .sheet-actions, .op-recap .sheet-actions { margin-top: 14px; }

@@ -354,7 +354,7 @@ async function getWorker() {
 // ---------- Empreinte visuelle ----------
 // Même calcul que la génération nocturne (phash.js) : la zone autour de la carte réduite à 256 px de large
 // en niveaux de gris, puis les empreintes de plusieurs cadrages autour de la carte repérée.
-export function imageHashes(src, rect) {
+export function imageHashes(src, rect, quick = false) {
   const { w, h } = dims(src);
   const R = rect ?? { x: w * 0.06, y: h * 0.06, w: w * 0.88, h: h * 0.88 };
   // marge autour de la carte, pour pouvoir décaler et agrandir le cadrage
@@ -381,7 +381,7 @@ export function imageHashes(src, rect) {
   const g = new Float64Array(W * H);
   for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
   const k = W / ew;
-  return hashVariants(g, W, H, { x: (R.x - ex) * k, y: (R.y - ey) * k, w: R.w * k, h: R.h * k });
+  return hashVariants(g, W, H, { x: (R.x - ex) * k, y: (R.y - ey) * k, w: R.w * k, h: R.h * k }, quick);
 }
 
 // ---------- Nom en japonais ou en chinois ----------
@@ -605,7 +605,7 @@ export class LiveScanner {
     return [...pool].sort((x, y) => score(y) - score(x));
   }
 
-  async start() {
+  async openCamera() {
     await this.openStream(localStorage.getItem('classeur-cam') || undefined).catch(() => this.openStream());
     // les noms des caméras ne sont lisibles qu'une fois l'autorisation donnée
     try {
@@ -620,6 +620,13 @@ export class LiveScanner {
       }
     } catch {}
     await this.tuneFocus();
+    // fermé pendant que la caméra s'ouvrait : ne pas la laisser allumée
+    if (this.stopped) { this.stop(); return false; }
+    return true;
+  }
+
+  async start() {
+    if (!await this.openCamera()) return;
     this.running = true;
     this.onStatus?.('Préparation de la lecture…');
     progressCb = null;
@@ -819,10 +826,91 @@ export class LiveScanner {
   }
 
   stop() {
+    this.stopped = true;
     this.running = false;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.video.srcObject = null;
   }
+}
+// ---------- Ouverture de booster ----------
+// La caméra ne s'arrête jamais : on attend que l'image soit immobile, on la compare aux empreintes de l'extension,
+// et on ne lit le numéro (plus lent) que si l'illustration ne suffit pas. Tout mouvement remet à zéro.
+export class PackScanner extends LiveScanner {
+  async start() {
+    if (!await this.openCamera()) return;
+    this.running = true;
+    progressCb = null;
+    getWorker().then((w) => { this.worker = w; }).catch(() => {}); // facultatif : hors ligne, l'image suffit
+    this.loop();
+  }
+
+  // au retour dans l'appli, le téléphone a souvent coupé la caméra
+  async resume() {
+    if (!this.running) return;
+    if (this.track?.readyState === 'ended' || this.track?.muted) await this.openStream(this.track.getSettings?.().deviceId).catch(() => this.openStream());
+    else if (this.video.paused) await this.video.play();
+    if (this.stopped) this.stop();
+  }
+
+  async loop() {
+    let scene = null, turn = 0;
+    const moved = () => { scene = null; turn = 0; this.onMove?.(); };
+    while (this.running) {
+      try {
+        const rect = this.getFrameRect();
+        if (!rect || this.video.readyState < 2 || document.hidden) { await sleep(150); continue; }
+        const first = !this.prevQ;
+        const q = this.quality(rect);
+        const now = this.prevQ;
+        if (q.mean < 55 && this.canTorch && !this.autoTorch) { this.autoTorch = true; if (await this.torch(true)) this.onTorch?.(true); }
+        if (scene && (q.motion > 14 || thumbDiff(scene, now) > 12)) { moved(); await sleep(50); continue; }
+        if (first || q.motion > 9) { await sleep(50); continue; }
+        scene ??= now;
+        if (!this.wantRead()) { await sleep(80); continue; }
+        // la carte telle que repérée, même mal centrée ; le cadre lui-même si elle ne l'est pas, et une fois sur trois au cas où
+        const card = turn++ % 3 < 2 ? this.cardRect(rect) : null, at = card ?? rect;
+        const needNumber = this.onHashes(imageHashes(this.video, at, !!card));
+        if (needNumber && this.worker && this.wantRead()) {
+          const z = ZONES[this.zones[(turn >> 1) % this.zones.length]];
+          const text = await readZone(this.worker, prepare(this.video, { ...z, rect: at }), z.psm, z.adaptive);
+          if (!this.running) return;
+          // la carte a changé pendant la lecture : ce numéro n'est pas celui de la carte visible
+          const r2 = this.getFrameRect();
+          if (!r2) continue;
+          this.quality(r2);
+          if (thumbDiff(scene, this.prevQ) > 12) { moved(); continue; }
+          this.onNumber(parseNumbers(text));
+        }
+        await sleep(needNumber ? 20 : 60);
+      } catch (e) {
+        globalThis.__scanDebug?.push(['erreur', String(e)]);
+        await sleep(250); // une image illisible ne doit pas arrêter l'ouverture
+      }
+    }
+  }
+
+  // repère la carte autour du cadre ; null si la forme trouvée n'est pas celle d'une carte
+  cardRect(rect) {
+    const { w, h } = dims(this.video);
+    const m = 0.28, x = Math.max(0, rect.x - rect.w * m), y = Math.max(0, rect.y - rect.h * m);
+    const W = Math.min(w - x, rect.w * (1 + 2 * m)), H = Math.min(h - y, rect.h * (1 + 2 * m));
+    this.dc ??= document.createElement('canvas');
+    this.dc.width = 240; this.dc.height = Math.round((240 * H) / W);
+    this.dc.getContext('2d').drawImage(this.video, x, y, W, H, 0, 0, this.dc.width, this.dc.height);
+    const r = detectCard(this.dc);
+    const k = W / 240;
+    if (!r || r.w < 90 || Math.abs(r.w / r.h - 63 / 88) > 0.09) return null;
+    return { x: x + r.x * k, y: y + r.y * k, w: r.w * k, h: r.h * k };
+  }
+}
+// écart moyen entre deux vignettes, luminosité égalisée
+export function thumbDiff(a, b) {
+  if (!a || !b || a.length !== b.length) return 255;
+  let ma = 0, mb = 0, d = 0;
+  for (let i = 0; i < a.length; i++) { ma += a[i]; mb += b[i]; }
+  const off = (ma - mb) / a.length;
+  for (let i = 0; i < a.length; i++) d += Math.abs(a[i] - b[i] - off);
+  return d / a.length;
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

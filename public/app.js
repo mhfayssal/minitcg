@@ -6,6 +6,7 @@ import * as social from './social.js';
 import { makeDex, GEN_LABELS } from './dex.js';
 import { scoreRow } from './importer.js';
 import { createRadar } from './radar.js';
+import { createOpening } from './opening.js';
 import './alerts.js';
 const { ClasseurAlerts } = globalThis;
 const { computeAlerts, alertText, localDay } = ClasseurAlerts;
@@ -4252,6 +4253,27 @@ const radar = createRadar({
   coffretApart: (c) => coffretCalc(c).apart,
   back: () => navBack('radar') || showView('radar'),
 });
+// ---------- Ouverture de booster ----------
+const VARIANT_LABEL = { normal: 'Normale', holo: 'Holo', reverse: 'Reverse', holofoil: 'Holo', reverseholofoil: 'Reverse', foil: 'Foil' };
+const opening = createOpening({
+  $, esc, eur, toast, buzz, prefs, savePrefs, norm, SOURCES, load, save, loadIndex, catalogOf, rowEur, loadEv, sameNumber,
+  loadHashes: loadHashIndex,
+  imgOf: (key, r) => rowFromIndex(key, r).img,
+  variantLabel: (v) => VARIANT_LABEL[String(v).toLowerCase().replace(/[^a-z]/g, '')] ?? v,
+  ownedRefs: (key) => new Set(owned().filter((c) => c.source === key).map((c) => String(c.refId))),
+  addCards: async (list) => {
+    for (const { key, row, variant, qty } of list) {
+      const card = cardFromRow(rowFromIndex(key, row));
+      Object.assign(card, { variant, qty, lang: SOURCES[key].lang });
+      const v = row[5]?.[variant];
+      if (typeof v === 'number') card.price = { value: v, currency: idxCurrency(key), at: Date.now() };
+      recordCardPoint(card);
+      collection.push(card);
+    }
+    await persist(); await snapshot(); renderAll();
+  },
+});
+$('#pack-open').onclick = () => { buzz(8); opening.open(); };
 let radarUid;
 function radarState(st) { // connexion, déconnexion : on recharge ce que voit la team
   const u = st.user?.uid ?? null;
