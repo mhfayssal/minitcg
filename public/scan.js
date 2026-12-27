@@ -866,20 +866,17 @@ export class PackScanner extends LiveScanner {
         if (scene && (q.motion > 14 || thumbDiff(scene, now) > 12)) { moved(); await sleep(50); continue; }
         if (first || q.motion > 9) { await sleep(50); continue; }
         scene ??= now;
-        if (!this.wantRead()) { await sleep(80); continue; }
+        if (!this.wantRead()) {
+          // carte déjà reconnue : on ne lit son numéro que s'il manque (chinois simplifié)
+          if (this.wantNumber?.() && this.worker) await this.readNumber(this.cardRect(rect) ?? rect, turn++, scene, moved);
+          await sleep(80);
+          continue;
+        }
         // la carte telle que repérée, même mal centrée ; le cadre lui-même si elle ne l'est pas, et une fois sur trois au cas où
         const card = turn++ % 3 < 2 ? this.cardRect(rect) : null, at = card ?? rect;
         const needNumber = this.onHashes(imageHashes(this.video, at, !!card));
         if (needNumber && this.worker && this.wantRead()) {
-          const z = ZONES[this.zones[(turn >> 1) % this.zones.length]];
-          const text = await readZone(this.worker, prepare(this.video, { ...z, rect: at }), z.psm, z.adaptive);
-          if (!this.running) return;
-          // la carte a changé pendant la lecture : ce numéro n'est pas celui de la carte visible
-          const r2 = this.getFrameRect();
-          if (!r2) continue;
-          this.quality(r2);
-          if (thumbDiff(scene, this.prevQ) > 12) { moved(); continue; }
-          this.onNumber(parseNumbers(text));
+          await this.readNumber(at, turn >> 1, scene, moved);
         }
         await sleep(needNumber ? 20 : 60);
       } catch (e) {
@@ -887,6 +884,17 @@ export class PackScanner extends LiveScanner {
         await sleep(250); // une image illisible ne doit pas arrêter l'ouverture
       }
     }
+  }
+
+  async readNumber(rect, i, scene, moved) {
+    const z = ZONES[this.zones[i % this.zones.length]];
+    const text = await readZone(this.worker, prepare(this.video, { ...z, rect }), z.psm, z.adaptive);
+    const r = this.getFrameRect();
+    if (!this.running || !r) return;
+    // la carte a changé pendant la lecture : ce numéro n'est pas celui de la carte visible
+    this.quality(r);
+    if (thumbDiff(scene, this.prevQ) > 12) return moved();
+    this.onNumber(parseNumbers(text));
   }
 
   // repère la carte autour du cadre ; null si la forme trouvée n'est pas celle d'une carte

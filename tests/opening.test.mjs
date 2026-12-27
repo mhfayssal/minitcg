@@ -6,8 +6,9 @@ import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(process.env.PLAYWRIGHT_FROM || import.meta.url)('playwright');
-const { PackReader, packSets, setIndex, packTotal } = await import('../public/opening.js');
-const { buildIndex } = await import('../public/phash.js');
+const { PackReader, packSets, setIndex, packTotal, oneEach } = await import('../public/opening.js');
+const { buildIndex, mergeIndex } = await import('../public/phash.js');
+const { csSources, csSetsFor, plainName, isOldJp } = await import('../public/cs.js');
 
 const f = (id, d) => ({ id, d });
 test('une carte nette est validée à la deuxième lecture, jamais à la première', () => {
@@ -59,6 +60,27 @@ test('seules les empreintes de l’extension sont gardées, y compris pour le ch
   assert.equal(packTotal([{ eur: 2, qty: 2 }, { eur: 0.5, qty: 1 }]), 4.5);
 });
 
+test('chinois simplifié : origine japonaise, extension d’après le total, rééditions fusionnées', async () => {
+  const jp = ['SV7: Stellar Miracle', 'SV7a: Paradise Dragona', 'S4a: Shiny Star V', 'SM8b: GX Ultra Shiny', 'M2: Inferno X', 'SVM: Decks'];
+  const A = ['CSV9C', 'a', 208, '', '', ['SV7a', 'SV7']], B = ['CSV9.5C', 'b', 208, '', '', ['SVM']], C = ['CS4aC', 'c', 132, ''], D = ['CSM1aC', 'd', 151, ''];
+  assert.deepEqual(csSources(A, jp), ['SV7a: Paradise Dragona', 'SV7: Stellar Miracle']);
+  assert.deepEqual(csSources(C, jp), ['S4a: Shiny Star V']);
+  assert.deepEqual(csSources(D, jp), ['SM8b: GX Ultra Shiny']);
+  assert.deepEqual(csSetsFor([B, A, C, D], 'SV7: x', 208), [A]);
+  assert.deepEqual(csSetsFor([B, A, C, D], 'SV7: x', 132), []);
+  assert.deepEqual(csSetsFor([B, A, C, D], 'S9: x'), [C]);
+  assert.equal(plainName('Alolan Exeggutor - 104/103'), 'alolan exeggutor');
+  assert.equal(plainName('Pikachu (Master Ball Pattern)'), 'pikachu');
+  assert.ok(isOldJp('S12a: x') && isOldJp('sm1+: x') && !isOldJp('SV1a: x') && !isOldJp('M2: x'));
+  const order = new Map([['p', 0], ['q', 1], ['z', 2]]), names = { p: 'a', q: 'a', z: 'b' };
+  assert.deepEqual(oneEach([f('q', 10), f('p', 11), f('z', 30)], order, (id) => names[id]), [f('p', 10), f('z', 30)]);
+  const i = mergeIndex(buildIndex({ a: [['1', '1'.repeat(32)]] }), buildIndex({ a: [['2', '2'.repeat(32)]] }));
+  assert.deepEqual([i.ids, i.w.length], [['1', '2'], 8]);
+  const list = JSON.parse(await readFile(new URL('../scripts/cs-sets.json', import.meta.url), 'utf8'));
+  assert.equal(new Set(list.map((x) => x.id)).size, list.length);
+  for (const x of list) assert.ok(x.from.length && (!x.name || x.total > 0), x.id);
+});
+
 // ---------- Dans le navigateur ----------
 const PUB = new URL('../public/', import.meta.url);
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
@@ -106,11 +128,12 @@ const FAKE = () => {
     getUserMedia: async () => { cam.opened++; await new Promise((r) => setTimeout(r, cam.delay ?? 0)); if (cam.deny) throw new DOMException('non', 'NotAllowedError'); cam.live = out.captureStream(25); return cam.live; },
   } });
 };
-async function open() {
+async function open({ ocr = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 360, height: 740 }, serviceWorkers: 'block', locale: 'fr-FR' });
   await ctx.route((u) => u.hostname !== 'localhost', (r) => r.abort()); // pas de lecture de numéro : l'image doit suffire
   await ctx.addInitScript(() => { localStorage.setItem('classeur-welcome', '1'); });
   await ctx.addInitScript(FAKE);
+  if (ocr) await ctx.addInitScript(() => { globalThis.Tesseract = { createWorker: async () => ({ setParameters: async () => {}, recognize: async () => ({ data: { text: cam.text ?? '' } }) }) }; });
   const pg = await ctx.newPage();
   pg.errors = [];
   pg.on('pageerror', (e) => pg.errors.push(String(e)));
@@ -124,6 +147,9 @@ async function open() {
       return [`me09-${String(i + 1).padStart(3, '0')}`, hashRegion(g, c.width, c.height, 0, 0, c.width, c.height)];
     });
   }, N) } };
+  // les mêmes illustrations, côté japonais : la carte 1 est rééditée dans une seconde extension
+  const h = DATA.hashes.sources.pokemon.map((x) => x[1]);
+  DATA.hashes.sources['pokemon-jp'] = [...h.map((x, i) => [100 + i, x]), [200, h[0]]];
   return pg;
 }
 const start = async (pg) => {
@@ -201,6 +227,68 @@ test('ouverture : carte étrangère ignorée, reprise après fermeture brutale, 
   await pg.click('#pack-open'); await pg.click('.op-set'); await pg.click('[data-op=start]');
   await pg.waitForFunction(() => /Caméra refusée/.test(document.querySelector('#toast').textContent));
   assert.equal(await pg.evaluate(() => document.querySelector('#opening').open), false);
+  assert.deepEqual(pg.errors, []);
+  await pg.context().close();
+});
+
+const CS = {
+  'pokemon-jp': { currency: 'USD', cards: [...Array.from({ length: 8 }, (_, i) => [100 + i, `${['Pikachu', 'Charizard ex', 'Mew', 'Eevee', 'Snorlax', 'Gengar', 'Ditto', 'Lapras'][i]} - 0${i + 10}/080`, 'SV7: Stellar Miracle', `0${i + 10}/080`, 'C', { Normal: 1 + i }, '', '', 'SV7']), [200, 'Pikachu - 001/050', 'SVM: Decks', '001/050', 'C', { Normal: 0.5 }, '', '', 'SVM'], ...Array.from({ length: 6 }, (_, i) => [108 + i, `Carte ${i}`, 'SV3: Autre', `00${i}/090`, 'C', { Normal: 1 }, '', '', 'SV3'])] },
+  'pokemon-cs': { currency: 'EUR', sets: [['CM1C', 'à venir', 189, '2099-01-01', '', ['SV7']], ['CSV9C', '星彩晶璃', 208, '2026-05-15', '', ['SV7', 'SVM']], ['CSV5C', '黑晶炽诚', 129, '2025-09-12', '', ['SV3']]], cards: [] },
+};
+test('ouverture en chinois simplifié : illustration japonaise, numéro chinois lu sur la carte, cote estimée', async () => {
+  Object.assign(DATA, CS);
+  const pg = await open({ ocr: true });
+  await pg.click('.dock [data-view=add]');
+  await pg.click('#pack-open');
+  await pg.click('[data-key=pokemon-cs]');
+  await pg.waitForFunction(() => /CSV9C/.test(document.querySelector('#op-sets').textContent));
+  assert.doesNotMatch(await pg.innerText('#op-sets'), /à venir/);
+  await pg.click('.op-set');
+  await pg.click('[data-op=start]');
+  await pg.evaluate(() => { cam.text = '027/208'; cam.show(0); });
+  await pg.waitForFunction(() => /Pikachu · /.test(document.querySelector('#op-tag').textContent));
+  await pg.waitForTimeout(1500);
+  await pg.evaluate(() => { cam.text = '031/999'; cam.show(1); }); // total d'une autre extension : numéro refusé
+  await pg.waitForFunction(() => /Dracaufeu ex · /.test(document.querySelector('#op-tag').textContent));
+  await pg.waitForTimeout(1200);
+  await pg.evaluate(() => cam.show(10)); // carte d'une autre extension
+  await pg.waitForFunction(() => /Pas reconnue/.test(document.querySelector('#op-tag').textContent));
+  assert.equal(await pg.textContent('#op-count'), '2 cartes');
+  await pg.click('#op-end');
+  assert.match(await pg.innerText('.op-recap'), /027\/208[\s\S]*n° à compléter/);
+  await pg.click('.op-recap [data-i="1"]');
+  await pg.fill('#op-no', '031/208');
+  await pg.click('[data-op=add]');
+  await pg.waitForFunction(() => !document.querySelector('#sheet').open);
+  const col = await saved(pg, 'collection');
+  assert.deepEqual(col.map((c) => [c.source, c.lang, c.set, c.number, c.est.refId, c.price.value]), [['pokemon-cs', 'CNS', 'CSV9C 星彩晶璃', '027/208', 100, 1], ['pokemon-cs', 'CNS', 'CSV9C 星彩晶璃', '031/208', 101, 2]]);
+  assert.match(col[1].name, /^Dracaufeu ex · 喷火龙/);
+  assert.deepEqual(pg.errors, []);
+  await pg.context().close();
+});
+
+test('photo d’une carte en chinois simplifié : extension trouvée grâce au total, fiche pré-remplie', async () => {
+  Object.assign(DATA, CS);
+  const pg = await open({ ocr: true });
+  const scan = async (i, text) => {
+    await pg.evaluate(([n, t]) => { cam.text = t; cam.show(n); }, [i, text]);
+    const png = await pg.evaluate((n) => { const c = document.createElement('canvas'); c.width = 700; c.height = 960; const x = c.getContext('2d'); x.fillStyle = '#e6e6ee'; x.fillRect(0, 0, 700, 960); x.drawImage(cam.art(n), 120, 150, 460, 643); return c.toDataURL('image/png').split(',')[1]; }, i);
+    await pg.setInputFiles('#scan-input', { name: 'c.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+    if (!text) await pg.click('#results li'); // sans numéro, l'appli propose la carte et attend un appui
+    await pg.waitForSelector('#dlg[open]');
+    const v = await pg.evaluate(() => Object.fromEntries([...document.querySelectorAll('#dlg input[name],#dlg select[name]')].map((e) => [e.name, e.value])));
+    await pg.evaluate(() => document.querySelector('#dlg').close());
+    return v;
+  };
+  await pg.click('.dock [data-view=add]');
+  await pg.evaluate(() => { [...document.querySelectorAll('#sources button')].find((b) => /simplifi/i.test(b.textContent)).click(); });
+  const a = await scan(0, '027/208');
+  assert.deepEqual([a.number, a.set], ['027/208', 'CSV9C 星彩晶璃']);
+  assert.match(a.name, /Pikachu/);
+  const b = await scan(9, '012/129');
+  assert.deepEqual([b.number, b.set], ['012/129', 'CSV5C 黑晶炽诚']);
+  const c = await scan(2, ''); // numéro illisible : l'illustration seule donne quand même l'extension
+  assert.equal(c.set, 'CSV9C 星彩晶璃');
   assert.deepEqual(pg.errors, []);
   await pg.context().close();
 });

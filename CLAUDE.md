@@ -24,7 +24,7 @@ PWA de suivi de collection TCG (Pokémon FR/EN/JP/CN, One Piece, Gundam, Dragon 
 - `scripts/build-prices.mjs` : chaque nuit, écrit `public/data/*.json` (non versionné). `covers.mjs`, `rentabilite.mjs`, `sorties.mjs` en dépendent.
 - `scripts/sorties-fr.json` : dates françaises officielles Pokémon, **tenues à la main** (aucune source gratuite). À compléter à chaque annonce ; `note` = événement qui n'est pas la sortie.
 - `scripts/coffrets.json` : contenu des coffrets de « Ça vaut le coup ? », **tenu à la main** (boosters par extension, numéros MEP). Le journal du build affiche les promos et produits scellés retrouvés.
-- `scripts/cs-sets.json` : extensions en chinois simplifié absentes de TCGdex, **tenu à la main** ; `jp` = extension japonaise qui a les mêmes numéros (le scan s'y fie).
+- `scripts/cs-sets.json` : chinois simplifié, **tenu à la main** (source : pages « (ATCG) » de Bulbapedia). `from` = extensions japonaises d'où viennent les cartes, les principales d'abord (la reconnaissance s'y limite, `public/cs.js`) ; `name`/`total`/`date` si TCGdex n'a pas l'extension ; `jp` = extension japonaise aux mêmes numéros. Le journal du build affiche les codes introuvables.
 - Ligne de catalogue : `[id, nom, set, numéro, rareté, prix, alias, image, abrégé, tendance]`.
 
 ## Pistes ouvertes

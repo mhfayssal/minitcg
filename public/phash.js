@@ -109,6 +109,12 @@ export function buildIndex(sources) {
   }
   return { keys, ids, w: Uint32Array.from(words) };
 }
+export function mergeIndex(a, b) {
+  if (!a || !b) return a ?? b;
+  const w = new Uint32Array(a.w.length + b.w.length);
+  w.set(a.w); w.set(b.w, a.w.length);
+  return { keys: [...a.keys, ...b.keys], ids: [...a.ids, ...b.ids], w };
+}
 // meilleures cartes pour un lot d'empreintes (la plus proche des variantes compte)
 export function searchIndex(index, hashes, top = 8, maxD = Math.round(BITS * 0.3)) {
   const q = hashes.map(split);
