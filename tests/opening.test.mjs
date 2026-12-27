@@ -69,6 +69,9 @@ test('chinois simplifié : origine japonaise, extension d’après le total, ré
   assert.deepEqual(csSetsFor([B, A, C, D], 'SV7: x', 208), [A]);
   assert.deepEqual(csSetsFor([B, A, C, D], 'SV7: x', 132), []);
   assert.deepEqual(csSetsFor([B, A, C, D], 'S9: x'), [C]);
+  const E = ['CSV7C', 'e', 204, '', '', ['SV5K', 'SV: Future Miraidon']];
+  assert.deepEqual(csSources(E, ['SV: Future Miraidon ex Starter Deck', 'SV: Autre', 'SV5K: Wild Force']), ['SV5K: Wild Force', 'SV: Future Miraidon ex Starter Deck']);
+  assert.deepEqual(csSetsFor([E], 'SV: Autre'), []);
   assert.equal(plainName('Alolan Exeggutor - 104/103'), 'alolan exeggutor');
   assert.equal(plainName('Pikachu (Master Ball Pattern)'), 'pikachu');
   assert.ok(isOldJp('S12a: x') && isOldJp('sm1+: x') && !isOldJp('SV1a: x') && !isOldJp('M2: x'));
