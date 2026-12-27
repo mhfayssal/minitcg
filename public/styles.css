@@ -797,3 +797,11 @@ span.cover-pack { width: auto; height: 172px; max-width: 150px; border-radius: 6
 @keyframes rr-pop { from { transform: translateY(50px) scale(.5); opacity: 0; } }
 .rr-msg { margin: 14px 0; padding: 14px 16px; border-radius: 18px; background: var(--sleeve); text-align: left; white-space: pre-line; font-size: 15px; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { .rd-pin::before, .rr-pile > * { animation: none !important; } }
+#rd-scope { display: flex; width: auto; margin: 8px 0 10px; background: var(--sleeve); } #rd-scope.hidden { display: none; }
+#rd-scope button { flex: 1; min-height: 42px; font-size: 14.5px; font-weight: 600; } #rd-scope .on { background: var(--paper); color: var(--ink); }
+.rd-pin.solo > span { border-style: dashed; }
+.rd-bad { align-self: center; min-height: 44px; margin: 4px 0 -10px; border: 0; background: none; color: var(--muted); font: 500 13.5px var(--font); text-decoration: underline; text-underline-offset: 3px; } .rd-bad:disabled { text-decoration: none; }
+.rr-who { display: grid; gap: 8px; margin-bottom: 8px; padding: 10px 12px; border-radius: 20px; background: var(--sleeve-2); box-shadow: 0 -8px 30px rgba(0, 0, 0, .35); }
+.rr-who .rr-teams { margin: 0; padding: 0; } .rr-who .rr-teams button { flex: 1 0 auto; } .rr-who .hint { margin: 0; font-size: 13px; }
+.rr-who label { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 0 12px; border-radius: 12px; background: var(--ink); font-size: 14px; } .rr-who label span { flex: none; color: var(--muted); }
+.rr-who input { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: 700 16px var(--font); } .rr-who input::placeholder { font-weight: 400; font-size: 13px; }

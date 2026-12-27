@@ -1,5 +1,9 @@
 // « En magasin » : ce que ta team a vu en rayon, sur une carte.
-// Données : teams/{id}/spots/{magasin}, un document par magasin, effacé après 48 h.
+// Données, effacées après 48 h :
+//   teams/{id}/spots/{magasin}                 signalement d'une team, un document par magasin
+//   zones/{case}/reports/{magasin}_{empreinte} signalement public, un document par magasin ET par personne :
+//     personne ne peut modifier l'avis d'un autre, et l'empreinte (SHA-256 de l'uid) ne permet pas de retrouver le compte
+//   quotas/{uid}                               nombre de signalements publics du jour
 // Carte et magasins : OpenStreetMap. Adresses saisies à la main : géocodage de l'État (data.geopf.fr).
 import { loadFirebase } from './sync.js';
 
@@ -21,7 +25,7 @@ export function agoText(t, now = Date.now()) {
   const m = Math.max(0, Math.round((now - t) / 60000));
   return m < 2 ? 'à l’instant' : m < 60 ? `il y a ${m} min` : `il y a ${Math.round(m / 60)} h`;
 }
-export const statusOf = (s, now = Date.now()) => (s.out ? 'out' : now - s.at > STALE ? 'old' : 'fresh');
+export const statusOf = (s, now = Date.now()) => (s.out ? 'out' : now - s.at > STALE || (s.pub && s.n < 2) ? 'old' : 'fresh');
 // p.part : prix du contenu acheté à part (coffret) ; p.online : prix du même produit sur Cardmarket
 export function verdict(p, price) {
   const ref = p?.part ?? p?.online;
@@ -47,6 +51,41 @@ export function mergeSpots(lists, now = Date.now()) {
     }
   }
   return [...by.values()].sort((a, b) => (a.out ? 1 : 0) - (b.out ? 1 : 0) || b.at - a.at);
+}
+// ---------- Public ----------
+export const QUOTA = 40; // signalements publics par personne et par jour (aussi dans firestore.rules)
+const CELL = 0.25; // case d'environ 28 × 20 km
+const cellId = (y, x) => `${y}_${x}`;
+export const cellOf = (p) => cellId(Math.floor(p.lat / CELL), Math.floor(p.lng / CELL));
+// la case où l'on est et ses trois voisines les plus proches : une dizaine de kilomètres au moins dans chaque direction
+export function cellsAround(p) {
+  const y = p.lat / CELL, x = p.lng / CELL;
+  const near = (v) => [Math.floor(v), Math.floor(v) + (v - Math.floor(v) < 0.5 ? -1 : 1)];
+  return near(y).flatMap((a) => near(x).map((b) => cellId(a, b)));
+}
+export const nickOk = (n) => /^[\p{L}\p{N}_. -]{3,16}$/u.test(String(n ?? '').trim());
+const SHOP_ID = /^[nwr]\d+$/; // en public, seulement des magasins connus d'OpenStreetMap
+export const publicShop = (s) => !!s && SHOP_ID.test(s.id) && Number.isFinite(s.lat);
+// Avis de chacun → une fiche par magasin. nameOf : nom du produit au catalogue (un nom inconnu n'est jamais affiché).
+export function gatherReports(reports, me, nameOf, now = Date.now()) {
+  const by = new Map();
+  for (const r of reports) if (r?.shop?.n && SHOP_ID.test(r.s ?? '') && now - r.at < TTL && r.at < now + 6e5) by.set(r.s, [...(by.get(r.s) ?? []), r]);
+  const out = [];
+  for (const [id, list] of by) {
+    list.sort((a, b) => b.at - a.at);
+    const gone = list.find((r) => r.v === 'out');
+    const seen = list.filter((r) => r.v === 'ok' && !(gone && gone.at > r.at));
+    const bad = list.filter((r) => r.v === 'bad').length;
+    if (bad >= 2 && seen.length < 3) continue; // contesté et peu confirmé : retiré
+    const src = seen.length ? seen : gone ? [gone] : [];
+    if (!src.length) continue;
+    const items = new Map();
+    for (const r of src) for (const i of Array.isArray(r.items) ? r.items : []) if (i && nameOf(i.p) && !items.has(i.p)) items.set(i.p, { p: i.p, n: nameOf(i.p), e: i.e > 0 && i.e < 10000 ? Number(i.e) : 0, few: !!i.few, at: r.at });
+    if (!items.size) continue;
+    const top = src[0], shop = top.shop;
+    out.push({ id, pub: true, shop: { n: String(shop.n).slice(0, 60), c: String(shop.c ?? '').slice(0, 60), lat: Number(shop.lat), lng: Number(shop.lng) }, items: [...items.values()].slice(0, 12), by: top.u, name: nickOk(top.nick) ? top.nick.trim() : 'Collectionneur', at: top.at, ok: {}, out: !seen.length, n: seen.length, bad, mine: list.find((r) => r.u === me)?.v });
+  }
+  return out.sort((a, b) => (a.out ? 1 : 0) - (b.out ? 1 : 0) || b.at - a.at);
 }
 export function overpassQuery(lat, lng) {
   const at = `(around:${NEAR},${lat},${lng})`;
@@ -101,11 +140,53 @@ async function writeSpot(teamIds, id, data) {
   await Promise.all(teamIds.map((t) => F.setDoc(F.doc(db, 'teams', t, 'spots', id), JSON.parse(JSON.stringify(data)))));
 }
 
+const pids = new Map();
+async function pidOf(uid) {
+  if (!pids.has(uid)) {
+    const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(uid));
+    pids.set(uid, [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join(''));
+  }
+  return pids.get(uid);
+}
+async function fetchPublic(pos) {
+  const { db, F } = await loadFirebase();
+  const since = Date.now() - TTL;
+  const snaps = await Promise.all(cellsAround(pos).map((z) => F.getDocs(F.query(F.collection(db, 'zones', z, 'reports'), F.where('at', '>', since)))));
+  return snaps.flatMap((s) => s.docs.map((d) => d.data()));
+}
+async function sweepPublic(pos) {
+  const day = String(Math.floor(Date.now() / 864e5));
+  if (localStorage.getItem('radar-sweep-pub') === day) return;
+  localStorage.setItem('radar-sweep-pub', day);
+  const { db, F } = await loadFirebase();
+  const col = F.collection(db, 'zones', cellOf(pos), 'reports');
+  const snap = await F.getDocs(F.query(col, F.where('at', '<', Date.now() - TTL - 60e3)));
+  for (const d of snap.docs.slice(0, 50)) await F.deleteDoc(F.doc(col, d.id));
+}
+// Un avis public et son compteur partent ensemble : les règles refusent l'un sans l'autre
+async function writeReport(uid, shopId, { shop, items, nick, v }) {
+  const { db, F } = await loadFirebase();
+  const u = await pidOf(uid), id = `${shopId}_${u}`;
+  const qRef = F.doc(db, 'quotas', uid);
+  const q = await F.getDoc(qRef);
+  const old = q.exists() ? q.data() : null;
+  const utc = (t) => new Date(t).toISOString().slice(0, 10);
+  const n = old && utc(old.at.toMillis()) === utc(Date.now()) ? old.n + 1 : 1;
+  if (n > QUOTA) throw Object.assign(new Error('quota'), { code: 'quota' });
+  const b = F.writeBatch(db);
+  b.set(qRef, { n, last: id, at: F.serverTimestamp() });
+  b.set(F.doc(db, 'zones', cellOf(shop), 'reports', id), JSON.parse(JSON.stringify({ s: shopId, u, shop, items, nick, v, at: Date.now() })));
+  await b.commit();
+}
+
 // ---------- Interface ----------
 export function createRadar(x) {
   const { $, esc, toast, eur, prefs, savePrefs, norm } = x;
   const st = { spots: null, teams: [], at: 0, sel: null, filter: 'all', error: '', pos: null, shops: [], shopsState: '', products: [], byId: new Map(), mode: 'report', shop: null, pick: {}, q: '', sendTo: null, manual: false, done: null };
   try { st.pos = JSON.parse(localStorage.getItem('radar-pos')); } catch {}
+  Object.assign(st, { scope: prefs.radarScope === 'pub' ? 'pub' : 'team', pub: null, pubAt: 0, pubKey: '', pid: '', toPub: false });
+  const isPub = () => st.scope === 'pub';
+  const spots = () => (isPub() ? st.pub : st.spots);
   let L = null, map = null, layer = null, quiet = 0, fitted = '';
   prefs.follow ??= {};
   const uid = () => x.user()?.uid;
@@ -145,6 +226,18 @@ export function createRadar(x) {
     const lists = await fetchSpots(st.teams);
     st.spots = mergeSpots(lists); st.at = Date.now(); st.error = '';
     sweep(st.teams).catch(() => {});
+  }
+
+  async function loadPub(force = false) {
+    if (!uid()) { st.pub = null; return; }
+    if (!st.pos) { st.pub = null; return; }
+    const key = cellsAround(st.pos).join();
+    if (!force && st.pub && st.pubKey === key && Date.now() - st.pubAt < 60e3) return;
+    const [rows, pid] = await Promise.all([fetchPublic(st.pos), pidOf(uid()), loadProducts()]);
+    st.pid = pid;
+    st.pub = gatherReports(rows, pid, (p) => st.byId.get(p)?.n);
+    st.pubAt = Date.now(); st.pubKey = key; st.error = '';
+    sweepPublic(st.pos).catch(() => {});
   }
 
   // ---------- Position et magasins ----------
@@ -189,11 +282,11 @@ export function createRadar(x) {
   }
 
   // ---------- Écran « Autour de toi » ----------
-  const visible = () => (st.spots ?? []).filter((s) => st.filter === 'all' || wanted(s));
+  const visible = () => (spots() ?? []).filter((s) => st.filter === 'all' || wanted(s));
   function pinHTML(s) {
     const i = s.items.find((k) => follows(k.p)) ?? s.items[0];
     const k = statusOf(s);
-    return `<div class="rd-pin ${k} ${k === 'fresh' && follows(i?.p) ? 'hot' : ''} ${s.id === st.sel ? 'sel' : ''}"><span>${i ? art(prod(i)) : ''}</span>${s.items.length > 1 ? `<em>${s.items.length}</em>` : ''}</div>`;
+    return `<div class="rd-pin ${k} ${k === 'fresh' && follows(i?.p) ? 'hot' : ''} ${s.id === st.sel ? 'sel' : ''} ${s.pub && s.n < 2 && !s.out ? 'solo' : ''}"><span>${i ? art(prod(i)) : ''}</span>${s.items.length > 1 ? `<em>${s.items.length}</em>` : ''}</div>`;
   }
   async function drawMap() {
     const box = $('#rd-map');
@@ -229,11 +322,12 @@ export function createRadar(x) {
   function cardHTML(s) {
     const k = statusOf(s);
     const oks = Object.entries(s.ok ?? {}).filter(([u]) => u !== s.by).map(([u, n]) => (u === uid() ? 'toi' : first(n)));
-    const who = s.by === uid() ? 'Toi' : first(s.name);
+    const who = s.by === (s.pub ? st.pid : uid()) ? 'Toi' : s.pub ? s.name : first(s.name);
+    const seen = s.pub ? (s.out ? '' : s.n > 1 ? ` · vu par ${s.n} personnes` : ' · vu par une personne') : oks.length ? ` · confirmé par ${esc(oks.join(' et '))}` : '';
     const where = Number.isFinite(s.shop.lat) ? `${s.shop.lat},${s.shop.lng}` : [s.shop.n, s.shop.c].join(' ');
     const far = st.pos && Number.isFinite(s.shop.lat) ? `${kmText(distance(st.pos, s.shop))} · ` : '';
     return `<article class="rd-card ${k}" data-card="${esc(s.id)}">
-      <header><div><h3>${esc([s.shop.n, s.shop.c].filter(Boolean).join(', '))}</h3><p>${far}${esc(who)}, ${agoText(s.at)}${oks.length ? ` · confirmé par ${esc(oks.join(' et '))}` : ''}</p></div>
+      <header><div><h3>${esc([s.shop.n, s.shop.c].filter(Boolean).join(', '))}</h3><p>${far}${esc(who)}, ${agoText(s.at)}${seen}</p></div>
         <span class="rd-tag">${{ out: 'Épuisé', old: 'À confirmer', fresh: 'En rayon' }[k]}</span></header>
       <div class="rd-items">${s.items.map((i) => { const p = prod(i); return `<div class="rd-item">${art(p)}<div><b>${esc(i.n)}</b>${vHTML(p, i.e)}${i.few && k !== 'out' ? ' <span class="rd-few">Il en reste peu</span>' : ''}</div>
         <div class="rd-price">${i.e ? eur(i.e) : ''}</div>
@@ -241,6 +335,7 @@ export function createRadar(x) {
       <div class="rd-act">${k === 'out' ? `<button type="button" data-again="${esc(s.id)}">C’est revenu</button>`
         : `<button type="button" data-ok="${esc(s.id)}">Toujours là</button><button type="button" data-out="${esc(s.id)}">Épuisé</button>`}
         <a href="https://www.google.com/maps/dir/?api=1&amp;destination=${encodeURIComponent(where)}" target="_blank" rel="noopener">Y aller</a></div>
+      ${s.pub && !s.out && s.mine !== 'ok' ? `<button type="button" class="rd-bad" data-bad="${esc(s.id)}" ${s.mine === 'bad' ? 'disabled' : ''}>${s.mine === 'bad' ? 'Merci, c’est noté' : 'Ce signalement est faux'}</button>` : ''}
     </article>`;
   }
   const panel = (h, p, b = '') => `<div class="panel rd-empty"><h2>${h}</h2><p class="hint">${p}</p>${b}</div>`;
@@ -250,15 +345,18 @@ export function createRadar(x) {
     const rail = $('#rd-rail');
     rail.innerHTML = list.length ? list.map(cardHTML).join('')
       : st.filter === 'want' ? panel(Object.keys(prefs.follow).length ? 'Pas encore repéré' : 'Que cherches-tu ?', Object.keys(prefs.follow).length ? 'Aucun produit que tu cherches n’a été vu ces dernières 48 heures.' : 'Choisis les produits que tu veux trouver : ils ressortiront sur la carte.', '<button type="button" class="btn ghost wide" data-follow="1">Choisir les produits</button>')
-        : panel('Rien de signalé pour l’instant', 'Tu passes devant un rayon cartes ? Touche les produits que tu vois, ta team en profite.');
+        : panel('Rien de signalé pour l’instant', isPub() ? 'Personne n’a encore rien vu dans ta zone ces dernières 48 heures. Sois le premier à signaler un rayon.' : 'Tu passes devant un rayon cartes ? Touche les produits que tu vois, ta team en profite.');
     rail.classList.toggle('one', list.length < 2);
   }
   function draw() {
     const body = $('#radar-body');
-    if (!uid()) { map = null; body.innerHTML = panel('Repérez les arrivages à plusieurs', 'Signale ce que tu vois en rayon et profite de ce que tes amis repèrent. Il faut un compte et une team.', '<button type="button" class="btn google wide" data-signin="1">Continuer avec Google</button>'); return; }
+    $('#rd-scope').classList.toggle('hidden', !uid());
+    document.querySelectorAll('#rd-scope button').forEach((b) => { b.classList.toggle('on', b.dataset.scope === st.scope); b.setAttribute('aria-pressed', b.dataset.scope === st.scope); });
+    if (!uid()) { map = null; body.innerHTML = panel('Repérez les arrivages à plusieurs', 'Signale ce que tu vois en rayon et profite de ce que tes amis repèrent. Il faut un compte.', '<button type="button" class="btn google wide" data-signin="1">Continuer avec Google</button>'); return; }
     if (st.error) { map = null; body.innerHTML = panel('Radar indisponible', st.error, '<button type="button" class="btn ghost wide" data-retry="1">Réessayer</button>'); return; }
-    if (!st.spots) { if (!$('#rd-rail')) body.innerHTML = '<p class="empty">Chargement…</p>'; return; }
-    if (!st.teams.length) { map = null; body.innerHTML = panel('Il te faut une team', 'Les signalements sont partagés entre amis. Crée une team et invite-les, ou rejoins la leur.', '<button type="button" class="btn foil wide" data-team="1">Voir mes teams</button>'); return; }
+    if (isPub() && !st.pos) { map = null; body.innerHTML = panel('Où es-tu ?', 'Les arrivages publics s’affichent autour de toi. Seule ta zone, d’une vingtaine de kilomètres, sert à les chercher.', '<button type="button" class="btn foil wide" data-loc="1">Partager ma position</button>'); return; }
+    if (!spots()) { map = null; body.innerHTML = '<p class="empty">Chargement…</p>'; return; }
+    if (!isPub() && !st.teams.length) { map = null; body.innerHTML = panel('Il te faut une team', 'Les signalements sont partagés entre amis. Crée une team et invite-les, ou rejoins la leur. Sans team, tu peux regarder les arrivages publics.', '<button type="button" class="btn foil wide" data-team="1">Voir mes teams</button>'); return; }
     if (!$('#rd-rail')) {
       body.innerHTML = `<div class="rd-mapbox"><div id="rd-map" aria-label="Carte des signalements"></div>
         <div class="rd-chips"><button type="button" data-f="all">Tout</button><button type="button" data-f="want">★ Ce que je cherche</button><button type="button" data-loc="1" aria-label="Me localiser" class="rd-loc"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button></div></div>
@@ -285,15 +383,32 @@ export function createRadar(x) {
   }
   function redraw() { const l = $('#rd-rail')?.scrollLeft ?? 0; draw(); if ($('#rd-rail')) $('#rd-rail').scrollLeft = l; }
 
+  const allowed = async () => { try { return (await navigator.permissions.query({ name: 'geolocation' })).state === 'granted'; } catch { return false; } };
   async function open() {
     draw();
-    const granted = navigator.permissions?.query({ name: 'geolocation' }).then((p) => p.state === 'granted').catch(() => false);
-    try { await Promise.all([load(), loadProducts()]); } catch (e) { fail(e); }
+    const granted = allowed();
+    await refresh();
+    if (uid() && (isPub() || st.teams.length) && await granted) { await locate(); await refresh(); }
+  }
+  async function refresh(force = false) {
+    // les teams servent aussi en public, pour choisir qui prévenir : leur absence ne bloque pas l'écran public
+    const team = load(force && !isPub()).catch((e) => { if (!isPub()) throw e; });
+    try { await Promise.all([team, loadProducts(), isPub() && loadPub(force)]); } catch (e) { fail(e); }
     draw();
-    if (uid() && st.teams.length && await granted) { await locate(); draw(); }
+  }
+  const denied = (e) => (e.code === 'quota' ? `Limite de ${QUOTA} signalements publics par jour atteinte` : e.code === 'permission-denied' ? 'Refusé : règles Firebase à mettre à jour' : 'Envoi impossible, vérifie ta connexion');
+  async function publicVote(id, v, msg) {
+    const s = st.pub.find((k) => k.id === id);
+    if (!s) return;
+    const items = v === 'bad' ? [] : s.items.map(({ p, e, few }) => ({ p, e, few: v === 'ok' && s.out ? false : few }));
+    try {
+      await writeReport(uid(), id, { shop: s.shop, items, nick: nickOk(prefs.radarNick) ? prefs.radarNick : 'Collectionneur', v });
+      await loadPub(true);
+    } catch (e) { return toast(denied(e)); }
+    toast(msg); redraw();
   }
   function fail(e) {
-    st.error = e?.code === 'permission-denied' ? 'La fonction n’est pas encore activée côté serveur : les règles de sécurité Firebase doivent être mises à jour.' : 'Impossible de joindre ta team. Vérifie ta connexion.';
+    st.error = e?.code === 'permission-denied' ? 'La fonction n’est pas encore activée côté serveur : les règles de sécurité Firebase doivent être mises à jour.' : 'Impossible de charger les signalements. Vérifie ta connexion.';
   }
   async function change(id, patch, msg) {
     const s = st.spots.find((k) => k.id === id);
@@ -307,7 +422,7 @@ export function createRadar(x) {
 
   // ---------- Écran « Tu vois quoi ? » ----------
   function openReport(mode = 'report') {
-    Object.assign(st, { mode, pick: {}, q: '', manual: false, done: null, sendTo: st.teams.map((t) => t.id) });
+    Object.assign(st, { mode, pick: {}, q: '', manual: false, done: null, sendTo: isPub() ? [] : st.teams.map((t) => t.id), toPub: isPub() });
     x.showView('radar-report');
     drawReport();
     if (mode === 'report') nearby();
@@ -332,7 +447,7 @@ export function createRadar(x) {
   function drawShops() {
     const el = $('#rr-shops');
     if (!el || st.mode === 'follow') return;
-    const known = (st.spots ?? []).map((s) => ({ id: s.id, ...s.shop })).filter((s) => !st.shops.some((k) => k.id === s.id));
+    const known = (spots() ?? []).map((s) => ({ id: s.id, ...s.shop })).filter((s) => !st.shops.some((k) => k.id === s.id));
     const list = [...st.shops, ...known.slice(0, 6)];
     if (st.shop && !list.some((s) => s.id === st.shop.id)) list.unshift(st.shop);
     if (st.shop) list.sort((a, b) => (b.id === st.shop.id) - (a.id === st.shop.id));
@@ -368,30 +483,55 @@ export function createRadar(x) {
     if (!el) return;
     if (st.mode === 'follow') { el.innerHTML = '<button type="button" class="btn foil wide" data-close="1">Terminé</button>'; return; }
     const n = Object.keys(st.pick).length;
-    const label = !n ? 'Touche au moins un produit' : !st.shop ? 'Choisis le magasin' : !st.sendTo.length ? 'Choisis une team' : `Prévenir ma team (${n} produit${n > 1 ? 's' : ''})`;
-    el.innerHTML = `${st.teams.length > 1 && n ? `<div class="rr-teams">${st.teams.map((t) => `<button type="button" data-to="${esc(t.id)}" class="${st.sendTo.includes(t.id) ? 'on' : ''}" aria-pressed="${st.sendTo.includes(t.id)}">${esc(t.name)}</button>`).join('')}</div>` : ''}
-      <button type="button" class="btn foil wide" data-send="1" ${n && st.shop && st.sendTo.length ? '' : 'disabled'}>${label}</button>`;
+    const typed = Object.keys(st.pick).filter((k) => !st.byId.has(k)).length;
+    const askNick = st.toPub && !nickOk(prefs.radarNick);
+    const chip = (id, name, on) => `<button type="button" data-to="${esc(id)}" class="${on ? 'on' : ''}" aria-pressed="${on}">${esc(name)}</button>`;
+    // ce qui empêche de publier à tous
+    const why = !st.toPub ? '' : st.shop && !publicShop(st.shop) ? 'Pour tout le monde, choisis un magasin de la liste : un nom écrit à la main reste dans ta team.' : typed === n ? 'Un produit écrit à la main reste dans ta team.' : typed ? 'Les produits écrits à la main ne seront vus que par ta team.' : '';
+    const blocked = st.toPub && (typed === n || !publicShop(st.shop));
+    const nick = $('#rr-nick')?.value ?? st.nick ?? '';
+    const label = !n ? 'Touche au moins un produit' : !st.shop ? 'Choisis le magasin' : !st.sendTo.length && !st.toPub ? 'Choisis qui prévenir' : blocked ? 'Impossible pour tout le monde' : askNick && !nickOk(nick) ? 'Choisis ton pseudo' : `${st.toPub ? 'Publier pour tous' : 'Prévenir ma team'} (${n} produit${n > 1 ? 's' : ''})`;
+    const ready = n && st.shop && (st.sendTo.length || st.toPub) && !blocked && (!askNick || nickOk(nick));
+    // on ne redessine pas le champ pseudo pendant la saisie
+    const sig = JSON.stringify([!!n, st.sendTo, st.toPub, askNick, why]);
+    if (el.dataset.sig !== sig || !el.innerHTML) {
+      el.dataset.sig = sig;
+      el.innerHTML = `${n ? `<div class="rr-who"><div class="rr-teams">${st.teams.map((t) => chip(t.id, st.teams.length > 1 ? t.name : 'Ma team', st.sendTo.includes(t.id))).join('')}${chip('*', 'Tout le monde', st.toPub)}</div>
+        ${why ? `<p class="hint">${why}</p>` : ''}${askNick && !blocked ? `<label><span>Pseudo public</span><input id="rr-nick" maxlength="16" autocomplete="off" placeholder="3 lettres minimum" value="${esc(nick)}"></label>` : ''}</div>` : ''}
+        <button type="button" class="btn foil wide" data-send="1"></button>`;
+    }
+    const b = el.querySelector('[data-send]');
+    b.disabled = !ready; b.textContent = label;
   }
   async function send(btn) {
+    const toPub = st.toPub, toTeam = st.sendTo.length > 0;
+    if (toPub && !nickOk(prefs.radarNick)) { prefs.radarNick = $('#rr-nick').value.trim(); savePrefs(); }
     btn.disabled = true; btn.textContent = 'Envoi…';
     const now = Date.now();
     const fresh = Object.entries(st.pick).map(([p, k]) => ({ p, n: (st.byId.get(p)?.n ?? k.n).slice(0, 90), e: num(k.e), few: !!k.few, at: now }));
     const { id, n, c = '', lat, lng } = st.shop;
     const shop = { n, c, ...(Number.isFinite(lat) ? { lat, lng } : {}) };
     try {
-      await load(true); // quelqu'un a pu signaler le même magasin entre-temps
-      const old = st.spots.find((s) => s.id === id);
-      await writeSpot(st.sendTo, id, { shop, items: mergeItems(old, fresh, now), by: uid(), last: uid(), name: meName(), at: now, ok: {}, out: false });
-      await load(true);
+      if (toPub) {
+        await writeReport(uid(), id, { shop, items: fresh.filter((i) => st.byId.has(i.p)).slice(0, 12).map(({ p, e, few }) => ({ p, e, few })), nick: prefs.radarNick, v: 'ok' });
+        if (st.pos) await loadPub(true);
+      }
+      if (toTeam) {
+        await load(true); // quelqu'un a pu signaler le même magasin entre-temps
+        const old = st.spots.find((s) => s.id === id);
+        await writeSpot(st.sendTo, id, { shop, items: mergeItems(old, fresh, now), by: uid(), last: uid(), name: meName(), at: now, ok: {}, out: false });
+        await load(true);
+      }
     } catch (e) {
-      toast(e.code === 'permission-denied' ? 'Refusé : règles Firebase à mettre à jour' : 'Envoi impossible, vérifie ta connexion');
+      toast(denied(e));
       return drawSend();
     }
+    if (toPub !== isPub() && !(toPub && toTeam)) setScope(toPub ? 'pub' : 'team');
     st.sel = id; st.filter = 'all';
     const text = message(shop, fresh, eur);
     $('#rr-title').textContent = 'C’est signalé'; $('#rr-sub').textContent = '';
     $('#rr-body').innerHTML = `<div class="rr-done"><div class="rr-pile">${fresh.slice(0, 3).map((i) => art(prod(i))).join('')}</div>
-      <h2>${esc(n)} est sur la carte</h2><p class="hint">Ta team le verra en ouvrant l’appli. Pour la prévenir tout de suite, envoie-lui ce message.</p>
+      <h2>${esc(n)} est sur la carte</h2><p class="hint">${toPub ? `Publié sous le pseudo ${esc(prefs.radarNick)}. Il passera au vert quand une deuxième personne l’aura vu. Pour prévenir tes amis tout de suite, envoie-leur ce message.` : 'Ta team le verra en ouvrant l’appli. Pour la prévenir tout de suite, envoie-lui ce message.'}</p>
       <div class="rr-msg">${esc(text)}</div><button type="button" class="btn foil wide" data-share="1">${navigator.share ? 'Envoyer le message' : 'Copier le message'}</button><button type="button" class="btn ghost wide" data-close="1">Voir sur la carte</button></div>`;
     st.done = text;
     window.scrollTo({ top: 0 });
@@ -401,21 +541,28 @@ export function createRadar(x) {
     savePrefs();
   }
 
+  function setScope(v) { st.scope = v; prefs.radarScope = v; savePrefs(); st.sel = null; fitted = ''; st.error = ''; }
+
   $('#view-radar').addEventListener('click', async (e) => {
     const b = e.target.closest('button');
     if (!b) return;
     const d = b.dataset;
-    if (d.f) { st.filter = d.f; draw(); show(st.sel); }
+    if (d.scope) { if (d.scope !== st.scope) { setScope(d.scope); draw(); if (isPub() && !st.pos && await allowed()) await locate(); refresh(); } }
+    else if (isPub() && d.ok) publicVote(d.ok, 'ok', 'Merci, c’est confirmé');
+    else if (isPub() && d.out) publicVote(d.out, 'out', 'Marqué épuisé');
+    else if (isPub() && d.again) publicVote(d.again, 'ok', 'De retour en rayon');
+    else if (d.bad) publicVote(d.bad, 'bad', 'Merci, c’est noté');
+    else if (d.f) { st.filter = d.f; draw(); show(st.sel); }
     else if (d.star) { setFollow(d.star, d.n); redraw(); toast(follows(d.star) ? 'Ajouté à ce que tu cherches' : 'Retiré'); }
     else if (d.ok) change(d.ok, (s) => ({ at: Date.now(), ok: { ...s.ok, [uid()]: meName() }, items: s.items.map((i) => ({ ...i, at: Date.now() })) }), 'Merci, c’est confirmé');
     else if (d.out) change(d.out, () => ({ at: Date.now(), out: true, by: uid(), name: meName(), ok: {} }), 'Marqué épuisé');
     else if (d.again) change(d.again, (s) => ({ at: Date.now(), out: false, by: uid(), name: meName(), ok: {}, items: s.items.map((i) => ({ ...i, few: false, at: Date.now() })) }), 'De retour en rayon');
     else if (d.report) openReport();
     else if (d.follow) openReport('follow');
-    else if (d.loc) { if (await locate()) { fitted = ''; redraw(); } else toast('Position non disponible : autorise-la dans ton navigateur'); }
+    else if (d.loc) { if (await locate()) { fitted = ''; if (isPub()) await refresh(); redraw(); } else toast('Position non disponible : autorise-la dans ton navigateur'); }
     else if (d.signin) x.signIn();
     else if (d.team) x.showView('team');
-    else if (d.retry) { st.error = ''; st.spots = null; open(); }
+    else if (d.retry) { st.error = ''; st.spots = null; st.pub = null; open(); }
   });
   $('#view-radar-report').addEventListener('click', async (e) => {
     const b = e.target.closest('button');
@@ -430,12 +577,14 @@ export function createRadar(x) {
     else if (d.free) { const n = st.q.trim().slice(0, 60); st.pick[`l-${norm(n).replace(/[^a-z0-9]+/g, '-')}`] = { n, e: '', few: false }; st.q = ''; $('#rr-q').value = ''; drawGrid(); drawSend(); }
     else if (d.shop) { st.shop = st.listed.find((s) => s.id === d.shop); drawShops(); drawSend(); }
     else if (d.manual) { st.manual = !st.manual; drawShops(); if (st.manual) $('#rr-mn').focus(); }
+    else if (d.to === '*') { st.toPub = !st.toPub; drawSend(); if (st.toPub) $('#rr-nick')?.focus(); }
     else if (d.to) { st.sendTo = st.sendTo.includes(d.to) ? st.sendTo.filter((t) => t !== d.to) : [...st.sendTo, d.to]; drawSend(); }
     else if (d.send) send(b);
     else if (d.share) { if (navigator.share) navigator.share({ text: st.done }).catch(() => {}); else x.copyText(st.done, 'Message copié'); }
     else if (d.close || b.id === 'rr-back') x.back();
   });
   $('#view-radar-report').addEventListener('input', (e) => {
+    if (e.target.id === 'rr-nick') { st.nick = e.target.value; return drawSend(); }
     const k = e.target.dataset.e;
     if (!k) return;
     st.pick[k].e = e.target.value;
@@ -445,7 +594,7 @@ export function createRadar(x) {
   // Accueil : ce que la team a vu, relu au plus toutes les 10 minutes
   async function homeHint() {
     const el = $('#radar-hint');
-    if (!uid()) { st.spots = null; el.textContent = 'Signale les arrivages à ta team, vois ce qu’elle a repéré'; return; }
+    if (!uid()) { st.spots = null; st.pub = null; el.textContent = 'Signale les arrivages à ta team, vois ce qu’elle a repéré'; return; }
     try { if (Date.now() - st.at > 600e3) await load(); } catch { return; }
     const on = (st.spots ?? []).filter((s) => !s.out);
     const hit = on.find((s) => statusOf(s) === 'fresh' && wanted(s));
