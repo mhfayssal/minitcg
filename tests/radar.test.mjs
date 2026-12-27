@@ -5,7 +5,8 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { createRequire } from 'node:module';
-import { mergeSpots, mergeItems, statusOf, verdict, parseShops, distance, message, TTL } from '../public/radar.js';
+import { createHash } from 'node:crypto';
+import { gatherReports, cellsAround, cellOf, nickOk, publicShop, mergeSpots, mergeItems, statusOf, verdict, parseShops, distance, message, TTL } from '../public/radar.js';
 const { chromium } = createRequire(process.env.PLAYWRIGHT_FROM || import.meta.url)('playwright');
 const H = 3600e3, SHOTS = process.env.SHOTS;
 
@@ -32,6 +33,30 @@ test('verdict, distance, magasins et message', () => {
   assert.match(message({ n: 'X', c: 'Y' }, [{ n: 'P', e: 5, few: true }], (v) => `${v} €`), /X, Y :\n• P, 5 € \(il en reste peu\)/);
 });
 
+test('public : confirmations, épuisé, faux signalement retiré, noms toujours pris au catalogue', () => {
+  const now = Date.now(), r = (s, u, v, min, x = {}) => ({ s, u, v, at: now - min * 60e3, nick: `Nick${u}`, shop: { n: 'X', lat: 45, lng: 4 }, items: [{ p: 'a', n: 'INSULTE', e: 5 }, { p: 'inconnu', n: 'pub' }], ...x });
+  const go = (list) => gatherReports(list, '1', (p) => (p === 'a' ? 'Produit A' : undefined), now);
+  const [one] = go([r('n1', '1', 'ok', 5)]);
+  assert.deepEqual([one.n, one.mine, statusOf(one, now)], [1, 'ok', 'old']);
+  assert.deepEqual(one.items.map((i) => i.n), ['Produit A']);
+  assert.equal(statusOf(go([r('n1', '1', 'ok', 5), r('n1', '2', 'ok', 2)])[0], now), 'fresh');
+  assert.equal(go([r('n1', '1', 'ok', 5), r('n1', '2', 'out', 2)])[0].out, true);
+  assert.equal(go([r('n1', '2', 'out', 9), r('n1', '1', 'ok', 2)])[0].out, false); // revenu en rayon
+  assert.equal(go([r('n1', '1', 'ok', 5), r('n1', '2', 'bad', 2)]).length, 1);
+  assert.equal(go([r('n1', '1', 'ok', 5), r('n1', '2', 'bad', 2), r('n1', '3', 'bad', 1)]).length, 0);
+  assert.equal(go([...'123'].map((u) => r('n1', u, 'ok', 5)).concat([...'45'].map((u) => r('n1', u, 'bad', 1)))).length, 1);
+  assert.equal(go([r('n1', '1', 'ok', 49 * 60), r('m-perso', '1', 'ok', 1), null, {}]).length, 0);
+  assert.equal(go([r('n1', '2', 'ok', 1, { nick: '<b>' })])[0].name, 'Collectionneur');
+});
+test('public : la zone couvre les environs, pseudo et magasin contrôlés', () => {
+  const me = { lat: 45.697, lng: 4.886 }, cells = cellsAround(me);
+  assert.equal(new Set(cells).size, 4);
+  for (const [a, b] of [[0.09, 0], [-0.09, 0], [0, 0.12], [0, -0.12]]) assert.ok(cells.includes(cellOf({ lat: me.lat + a, lng: me.lng + b })));
+  assert.ok(cellsAround({ lat: -21.1, lng: -0.01 }).includes(cellOf({ lat: -21.1, lng: -0.01 })));
+  assert.deepEqual(['Kaléo69', 'ab', 'x<y>z', 'a'.repeat(17)].map(nickOk), [true, false, false, false]);
+  assert.deepEqual([publicShop({ id: 'n1', lat: 1 }), publicShop({ id: 'm-x', lat: 1 }), publicShop(null)], [true, false, false]);
+});
+
 const PUB = new URL('../public/', import.meta.url);
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
 const pack = (n, q, ev, unit) => ({ name: n, q, ev, unit });
@@ -44,11 +69,11 @@ const DATA = {
 const docs = new Map([['teams/t1', { name: 'Les Dresseurs', owner: 'u1', members: ['u1', 'u2'], memberInfo: {}, inviteCode: 'x' }]]);
 let deny = false;
 const FAKE = `const rpc=async(m)=>{const r=await fetch('/fs',{method:'POST',body:JSON.stringify({...m,uid:window.TEST_UID})});const j=await r.json();if(j.err)throw Object.assign(new Error(j.err),{code:j.err});return j};
-const snap=(p,d)=>({id:p.split('/').pop(),exists:()=>!!d,data:()=>d});
+const snap=(p,d)=>({id:p.split('/').pop(),exists:()=>!!d,data:()=>d&&d.at?.ms?{...d,at:{toMillis:()=>d.at.ms}}:d});
 export const getFirestore=()=>({});export const collection=(_,...p)=>({p:p.map(x=>x.p??x).join('/')});export const doc=(a,...p)=>({p:[a.p,...p].filter(Boolean).join('/')});
 export const where=(...w)=>w;export const query=(c,...w)=>({...c,w});export const getDocs=async q=>({docs:(await rpc({op:'list',p:q.p,w:q.w})).map(([p,d])=>snap(p,d))});
 export const getDoc=async r=>snap(r.p,(await rpc({op:'get',p:r.p})).d);export const setDoc=(r,d)=>rpc({op:'set',p:r.p,d});export const deleteDoc=r=>rpc({op:'del',p:r.p});export const updateDoc=setDoc;
-export const onSnapshot=()=>()=>{};export const writeBatch=()=>({set(){},delete(){},commit:async()=>{}});export const deleteField=()=>null;export const arrayUnion=x=>x;export const arrayRemove=x=>x;`;
+export const onSnapshot=()=>()=>{};export const serverTimestamp=()=>({ts:1});export const writeBatch=()=>{const w=[];return{set(r,d){w.push([r.p,d])},delete(){},commit:()=>rpc({op:'batch',p:'',w})}};export const deleteField=()=>null;export const arrayUnion=x=>x;export const arrayRemove=x=>x;`;
 let server, browser, base;
 before(async () => {
   server = http.createServer(async (q, r) => {
@@ -58,7 +83,14 @@ before(async () => {
       let b = ''; for await (const c of q) b += c;
       const m = JSON.parse(b), spot = m.p.match(/^teams\/(.+)\/spots/);
       if (spot && (deny || !docs.get(`teams/${spot[1]}`)?.members.includes(m.uid) || (m.op === 'set' && m.d.last !== m.uid))) return send('application/json', '{"err":"permission-denied"}');
-      if (m.op === 'set') docs.set(m.p, m.d); else if (m.op === 'del') docs.delete(m.p); else if (m.op === 'get') return send('application/json', JSON.stringify({ d: docs.get(m.p) }));
+      if (m.op === 'batch') {
+        const rep = m.w.find(([k]) => k.startsWith('zones/')), quo = m.w.find(([k]) => k.startsWith('quotas/'));
+        if (rep) { // mêmes contrôles que firestore.rules
+          const id = rep[0].split('/').pop(), h = createHash('sha256').update(m.uid).digest('hex'), old = docs.get(`quotas/${m.uid}`);
+          if (deny || rep[1].u !== h || id !== `${rep[1].s}_${h}` || quo?.[0] !== `quotas/${m.uid}` || quo[1].last !== id || quo[1].n !== (old ? old.n + 1 : 1)) return send('application/json', '{"err":"permission-denied"}');
+        }
+        for (const [k, d] of m.w) docs.set(k, d.at?.ts ? { ...d, at: { ms: Date.now() } } : d);
+      } else if (m.op === 'set') docs.set(m.p, m.d); else if (m.op === 'del') docs.delete(m.p); else if (m.op === 'get') return send('application/json', JSON.stringify({ d: docs.get(m.p) }));
       else return send('application/json', JSON.stringify([...docs].filter(([k, d]) => k.startsWith(`${m.p}/`) && k.split('/').length === m.p.split('/').length + 1 && (m.w ?? []).every(([f, o, v]) => (o === '>' ? d[f] > v : o === '<' ? d[f] < v : d[f]?.includes(v))))));
       return send('application/json', '{}');
     }
@@ -145,4 +177,55 @@ test('sans position : magasin saisi à la main ; règles absentes : message clai
   await click(no, '[data-retry]'); await no.waitForSelector('[data-card]');
   const out = await open('u3', 'X', { signed: false }); await click(out, '[data-radar]'); await out.waitForSelector('[data-signin]');
   assert.deepEqual([...pg.errors, ...no.errors, ...out.errors], []);
+});
+
+test('public : Zoé sans team publie, Inès confirme sans toucher à son avis, un faux signalement disparaît', async () => {
+  const z = await open('u9', 'Zoé Nom-Secret');
+  await click(z, '[data-radar]'); await z.waitForSelector('[data-team]'); // pas de team
+  await click(z, '[data-scope=pub]'); await z.waitForSelector('[data-report]');
+  assert.match(await z.innerText('#radar-body'), /Personne n’a encore rien vu/);
+  await click(z, '[data-report]'); await z.waitForSelector('[data-shop="n7"].on');
+  await click(z, '[data-tile="c-heros"]');
+  assert.equal(await z.innerText('[data-send]'), 'Choisis ton pseudo');
+  await z.fill('#rr-nick', 'Zo'); assert.ok(await z.isDisabled('[data-send]'));
+  await z.locator('#rr-nick').pressSequentially('e69'); // la saisie n'est pas interrompue
+  assert.equal(await z.inputValue('#rr-nick'), 'Zoe69');
+  await shot(z, 'public-signaler'); assert.deepEqual(await wide(z), []);
+  await click(z, '[data-send]'); await z.waitForSelector('.rr-done');
+  assert.match(await z.innerText('.rr-done'), /pseudo Zoe69/);
+  const key = [...docs.keys()].find((k) => k.startsWith('zones/'));
+  assert.ok(key.startsWith('zones/182_19/reports/n7_'));
+  assert.doesNotMatch(key + JSON.stringify(docs.get(key)), /u9|Secret/); // rien qui identifie le compte
+  await click(z, '.rr-done [data-close]'); await z.waitForSelector('[data-card=n7]');
+  assert.match(await z.innerText('[data-card=n7]'), /Toi[\s\S]*vu par une personne[\s\S]*À confirmer/);
+  assert.equal(await z.locator('[data-bad]').count(), 0); // on ne conteste pas le sien
+
+  const i = await open('u2', 'Inès');
+  await click(i, '[data-radar]'); await i.waitForSelector('[data-report]'); await click(i, '[data-scope=pub]');
+  await i.waitForSelector('[data-card=n7]'); await i.waitForTimeout(400); await shot(i, 'public-carte'); assert.deepEqual(await wide(i), []);
+  assert.match(await i.innerText('[data-card=n7]'), /Zoe69/);
+  const before = JSON.stringify(docs.get(key));
+  await click(i, '[data-ok]'); await i.waitForFunction(() => /vu par 2 personnes/.test(document.querySelector('[data-card]').innerText));
+  assert.equal(await i.innerText('.rd-tag'), 'En rayon');
+  assert.equal(JSON.stringify(docs.get(key)), before);
+  await click(i, '[data-bad]').catch(() => {}); // confirmé : plus de bouton « faux »
+
+  // deux personnes contestent un signalement isolé
+  docs.delete([...docs.keys()].find((k) => k.startsWith('zones/') && k !== key));
+  for (const u of ['u4', 'u5']) {
+    const p = await open(u, u); await click(p, '[data-radar]'); await p.waitForSelector('#rd-scope:not(.hidden)'); await click(p, '[data-scope=pub]');
+    await p.waitForSelector('[data-bad]'); await click(p, '[data-bad]'); await p.waitForFunction(() => /c’est noté/i.test(document.body.innerText));
+    if (u === 'u5') await p.waitForFunction(() => !document.querySelector('[data-card]'));
+    assert.deepEqual(p.errors, []);
+  }
+  // magasin écrit à la main : pas pour tout le monde
+  await click(z, '[data-report]'); await z.waitForSelector('[data-shop="n7"].on');
+  await click(z, '[data-tile="c-heros"]');
+  await click(z, '[data-manual]'); await z.fill('#rr-mn', 'Chez moi'); await z.fill('#rr-mc', 'bron'); await z.press('#rr-mc', 'Enter');
+  await z.waitForFunction(() => /Impossible pour tout le monde/.test(document.querySelector('[data-send]').textContent));
+  // compteur du jour plein
+  docs.set('quotas/u2', { n: 40, last: 'x', at: { ms: Date.now() } }); docs.delete([...docs.keys()].find((k) => /_/.test(k) && docs.get(k).v === 'bad'));
+  await i.reload(); await i.waitForTimeout(400); await click(i, '[data-radar]'); await i.waitForSelector('[data-ok]');
+  await click(i, '[data-ok]'); await i.waitForFunction(() => /Limite de 40/.test(document.body.innerText));
+  assert.deepEqual([...z.errors, ...i.errors], []);
 });

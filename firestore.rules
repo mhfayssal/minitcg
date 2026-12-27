@@ -98,6 +98,43 @@ service cloud.firestore {
       allow create, update: if signedIn() && isMember(tid) && okSpot(request.resource.data);
     }
 
+    // Signalements publics : un document par magasin et par personne. L'auteur est désigné par une empreinte
+    // (SHA-256 de son uid) : on peut vérifier que c'est bien lui, sans que les autres puissent retrouver son compte.
+    function pid() { return hashing.sha256(request.auth.uid).toHexString().lower(); }
+    match /zones/{zid}/reports/{rid} {
+      function okReport(d) {
+        return d.keys().hasOnly(['s', 'u', 'shop', 'items', 'nick', 'v', 'at'])
+          && d.u == pid()
+          && d.s is string && d.s.matches('^[nwr][0-9]{1,15}$')
+          && rid == d.s + '_' + d.u
+          && d.v in ['ok', 'out', 'bad']
+          && d.nick is string && d.nick.size() >= 3 && d.nick.size() <= 16
+          && d.at is number && d.at <= request.time.toMillis() + 300000 && d.at >= request.time.toMillis() - 600000
+          && d.items is list && d.items.size() <= 12
+          && d.shop is map && d.shop.keys().hasOnly(['n', 'c', 'lat', 'lng'])
+          && d.shop.n is string && d.shop.n.size() <= 60 && d.shop.c is string && d.shop.c.size() <= 60
+          && d.shop.lat is number && d.shop.lng is number;
+      }
+      // chaque écriture doit passer par le compteur du jour, dans le même envoi
+      function counted() {
+        let q = getAfter(/databases/$(database)/documents/quotas/$(request.auth.uid)).data;
+        return q.at == request.time && q.last == rid;
+      }
+      allow read: if signedIn();
+      allow create, update: if signedIn() && okReport(request.resource.data) && counted();
+      allow delete: if signedIn() && resource.data.at < request.time.toMillis() - 172800000; // 48 h
+    }
+    match /quotas/{uid} {
+      function okQuota(d) {
+        return d.keys().hasOnly(['n', 'last', 'at']) && d.last is string && d.n is int && d.at == request.time;
+      }
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && okQuota(request.resource.data) && request.resource.data.n == 1;
+      allow update: if isOwner(uid) && okQuota(request.resource.data) && (
+        (resource.data.at.date() == request.time.date() && request.resource.data.n == resource.data.n + 1 && request.resource.data.n <= 40)
+        || (resource.data.at.date() < request.time.date() && request.resource.data.n == 1));
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }
