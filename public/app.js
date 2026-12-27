@@ -1,5 +1,5 @@
 // Classeur — suivi de collection TCG, sans backend. Tout est stocké dans IndexedDB sur l'appareil.
-import { scanCard, thumbnail, rankByImage, LiveScanner, readCjkName, imageHashes, scanPage } from './scan.js';
+import { scanCard, thumbnail, rankByImage, LiveScanner, readCjkName, imageHashes, scanPage, inCase } from './scan.js';
 import { buildIndex, searchIndex, isSure, MAYBE_D } from './phash.js';
 import { createSync, publicCard } from './sync.js';
 import * as social from './social.js';
@@ -1785,6 +1785,8 @@ async function openCsForm({ name = '', set = '', number = '', img = '', est = nu
   if (p) card.price = p;
   openForm({ card, isNew: true });
 }
+// extension en chinois simplifié qui reprend une extension japonaise, numéros compris
+const csSetForJp = (set) => { const x = csSets().find((s) => s[4] && String(set).startsWith(`${s[4]}:`)); return x ? csSetLabel(x) : ''; };
 // une carte d'un autre catalogue choisie en mode chinois simplifié : elle sert d'équivalent pour la cote
 async function csFromRow(r) {
   await loadIndex(r.key).catch(() => null);
@@ -1794,6 +1796,7 @@ async function csFromRow(r) {
     number: fromScan() ? lastScanNumber : '',
     img: fromScan() && lastScanThumb ? lastScanThumb : r.img,
     est: estOf(r),
+    set: r.key === 'pokemon-jp' ? csSetForJp(r.set) : '',
   };
 }
 // les cartes JP et CN (traditionnel) d'une espèce, pour trouver la même illustration
@@ -2234,11 +2237,40 @@ function findCjkName(text) {
 // ---------- Reconnaissance par l'illustration ----------
 let hashIndexP = null;
 const loadHashIndex = () => (hashIndexP ??= fetch('data/hashes.json').then((r) => r.json()).then((d) => buildIndex(d.sources)).catch(() => { hashIndexP = null; return null; }));
+// la carte telle que repérée, et la carte au fond d'un toploader
+const photoHashes = (src, rect) => [...imageHashes(src, rect), ...(rect ? imageHashes(src, inCase(rect)) : [])];
+// Écart entre la photo et l'illustration de quelques cartes précises (255 : pas d'empreinte connue)
+async function imageGaps(src, rect, rows) {
+  const index = await loadHashIndex();
+  const want = new Set(rows.map((r) => `${r.key}:${r.refId}`));
+  const at = index ? index.ids.map((id, i) => i).filter((i) => want.has(`${index.keys[i]}:${index.ids[i]}`)) : [];
+  if (!at.length) return new Map();
+  const W = index.w.length / index.ids.length;
+  const sub = { keys: at.map((i) => index.keys[i]), ids: at.map((i) => index.ids[i]), w: Uint32Array.from(at.flatMap((i) => [...index.w.slice(i * W, (i + 1) * W)])) };
+  return new Map(searchIndex(sub, photoHashes(src, rect), at.length, 254).map((f) => [`${f.key}:${f.id}`, f.d]));
+}
+// Chinois simplifié : le numéro ne vaut que si l'extension suit la numérotation japonaise (30thC = M6a), ou si
+// l'illustration le confirme. Les autres cartes au même numéro sont gardées de côté, en dernier recours.
+async function csByNumber(res) {
+  if (!res.pokemon.length) return [];
+  await loadIndex('pokemon-cs').catch(() => null);
+  const all = [];
+  for (const { n, total } of res.pokemon) for (const k of ['pokemon-jp', 'pokemon-cn']) all.push(...await findInIndex(k, sameNumber(n, total)).catch(() => []));
+  if (!all.length) return [];
+  const gaps = res.photo ? await imageGaps(res.photo, res.rect ?? { x: 0, y: 0, w: res.photo.width, h: res.photo.height }, all).catch(() => new Map()) : new Map();
+  all.forEach((r) => { r.imgD = gaps.get(`${r.key}:${r.refId}`); });
+  const good = all.filter((r) => r.imgD <= MAYBE_D);
+  if (good.length) return good.sort((a, b) => a.imgD - b.imgD || (b.key === 'pokemon-jp') - (a.key === 'pokemon-jp')).slice(0, isSure([{ d: good[0].imgD }]) ? 1 : 8);
+  const same = all.filter((r) => r.key === 'pokemon-jp' && csSetForJp(r.set));
+  if (same.length) return same;
+  res.csMaybe = all;
+  return [];
+}
 // Cartes dont l'illustration ressemble le plus à la photo. « sûre » : très proche et nettement devant la suivante.
 async function matchImage(src, rect) {
   const index = await loadHashIndex();
   if (!index) return { rows: [], confident: false };
-  const found = searchIndex(index, imageHashes(src, rect), 8).filter((f) => f.d <= MAYBE_D);
+  const found = searchIndex(index, photoHashes(src, rect), 8).filter((f) => f.d <= MAYBE_D);
   const rows = [];
   for (const f of found) {
     const keys = f.key === 'pokemon' ? (prefs.source === 'pokemon-en' ? ['pokemon-en', 'pokemon-fr'] : ['pokemon-fr', 'pokemon-en']) : [f.key];
@@ -2339,8 +2371,7 @@ async function handleScanResult(res) {
   $('#results')._fromScan = true;
   preview.src = res.thumb;
   preview.classList.remove('hidden');
-  // chinois simplifié : les numéros ne correspondent pas aux catalogues JP ; on passe par l'illustration et le nom
-  let rows = csMode() ? [] : await candidatesFor(res);
+  let rows = csMode() ? await csByNumber(res) : await candidatesFor(res);
   const read = [...res.pokemon.map((p) => p.raw), ...res.codes, ...(res.promos ?? []).map((p) => p.raw)].join(', ');
   let byName = false;
   if (!rows.length) {
@@ -2360,11 +2391,11 @@ async function handleScanResult(res) {
     if (!rows.length && res.photo && (csMode() || !(res.pokemon.length || res.codes.length || res.promos?.length))) {
       status.textContent = 'Numéro illisible : lecture du nom japonais ou chinois…';
       try {
-        const t = await readCjkName(res.photo, res.rect, csMode() ? 'chi_sim' : prefs.asianLang === 'CN' ? 'chi_tra' : 'jpn');
+        const dex = csMode() ? await loadDex().catch(() => null) : null;
+        const t = await readCjkName(res.photo, res.rect, csMode() ? 'chi_sim' : prefs.asianLang === 'CN' ? 'chi_tra' : 'jpn', dex ? (s) => dex.speciesOf(s).length > 0 : undefined);
         rows = findCjkName(t);
         // chinois simplifié : le nom lu donne le Pokémon, puis ses cartes JP / CN pour retrouver l'illustration
         if (csMode()) {
-          const dex = await loadDex().catch(() => null);
           const id = dex && dex.speciesOf(t)[0];
           if (id) rows = await speciesRows(id);
         }
@@ -2372,6 +2403,7 @@ async function handleScanResult(res) {
       } catch {}
     }
     byName = rows.length > 0;
+    if (!rows.length && res.csMaybe) rows = res.csMaybe;
   }
   rows = await rankCandidates(rows, res);
   buzz(rows.length ? 20 : [10, 60, 10]);

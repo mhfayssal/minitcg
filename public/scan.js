@@ -322,6 +322,10 @@ export function detectCard(src) {
   return { x: x0 * k, y: y0 * k, w: cw * k, h: ch * k };
 }
 
+// Carte dans un étui rigide (toploader) : detectCard cadre l'étui, d'environ 76 × 102 mm, et la carte (63 × 88) repose
+// au fond. On ne sait pas distinguer à coup sûr un étui d'une carte : ce cadrage s'essaie en plus de l'autre, jamais à sa place.
+export const inCase = (r) => (r ? { x: r.x + r.w * 0.085, y: r.y + r.h * 0.085, w: r.w * 0.83, h: r.h * 0.87 } : null);
+
 // ---------- OCR ----------
 let workerP;
 function loadScript(src) {
@@ -395,7 +399,24 @@ function cjkWorker(lang) {
 }
 const KANA = /[\u3040-\u30ff]/g;
 // Le nom est imprimé en haut de la carte : bande du haut de la carte repérée (ou du cadre), sinon haut de la photo.
-export async function readCjkName(src, rect, prefer = 'jpn') {
+// accept(texte) : facultatif, dit si le nom est reconnu. On lit alors d'abord le nom seul, serré, dans la carte puis
+// dans la carte sous étui, et on s'arrête à la première lecture qui donne un nom connu.
+const NAME_ZONES = [
+  { y0: 0.02, y1: 0.095, x0: 0.16, x1: 0.55, targetW: 500 },
+  { y0: 0.03, y1: 0.1, x0: 0.16, x1: 0.62, targetW: 500, adaptive: true },
+  { y0: 0.035, y1: 0.115, x0: 0.12, x1: 0.6, targetW: 500 },
+];
+export async function readCjkName(src, rect, prefer = 'jpn', accept) {
+  if (accept && rect) {
+    const w = await cjkWorker(prefer);
+    await w.setParameters({ tessedit_pageseg_mode: '7' });
+    for (const z of NAME_ZONES) {
+      for (const r of [rect, inCase(rect)]) {
+        const t = (await w.recognize(prepare(src, { ...z, rect: r }))).data.text.replace(/\s+/g, '');
+        if (accept(t)) return t;
+      }
+    }
+  }
   const zones = rect
     ? [{ rect, y0: 0.02, y1: 0.13, x0: 0.04, x1: 0.78, targetW: 1000 }, { rect, y0: 0, y1: 0.2, targetW: 1200 }]
     : [{ y0: 0.05, y1: 0.5, targetW: 1400 }];
@@ -502,7 +523,11 @@ export async function scanCard(file, onProgress) {
   let text = '';
   // si la carte est repérée sur la photo, on lit d'abord ses zones de numéro, comme le scanner en direct
   const card = detectCard(bmp);
-  if (card) passes.unshift(...ZONES.slice(0, 4).map(({ psm, ...z }) => ({ crop: { ...z, rect: card }, psm })));
+  if (card) {
+    // la bande du bas sans binarisation : la seule qui lise juste sous un toploader (reflets, plastique)
+    const low = { y0: 0.88, y1: 1.02, x0: 0, x1: 0.6, targetW: 1000, psm: '11' };
+    passes.unshift(...[ZONES[0], low, ...ZONES.slice(1, 4)].map(({ psm, ...z }) => ({ crop: { ...z, rect: card }, psm })));
+  }
   // carte gradée : l'étiquette du boîtier, en haut de la photo, donne le nom, le numéro et la note
   let slab = null;
   const label = detectLabel(bmp);
