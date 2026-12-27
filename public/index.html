@@ -104,6 +104,7 @@
         <span><strong>Scanner une carte</strong><small>Vise la carte, elle est reconnue toute seule</small></span>
       </button>
       <input id="scan-input" type="file" accept="image/*" capture="environment" hidden>
+      <button type="button" id="pack-open" class="page-cta"><span class="imp-ico" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 8h12v13H6zM6 8l2-5 2 3 2-3 2 3 2-3 2 5M9.5 14.5h5"/></svg></span><span><strong>Ouvrir un booster</strong><small>Passe les cartes une par une, le prix s’affiche en direct</small></span></button>
       <button type="button" id="page-open" class="page-cta"><span class="page-ico" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span><strong>Scanner une page de classeur</strong><small>Toutes les cartes de la page en une photo</small></span></button>
       <input id="page-input" type="file" accept="image/*" capture="environment" hidden>
       <button type="button" id="import-open" class="page-cta"><span class="imp-ico" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12M7 10l5 5 5-5M4 19h16"/></svg></span><span><strong>Importer une collection</strong><small>Depuis Collectr, Dragon Shield, Cardmarket, un tableur ou une liste</small></span></button>
@@ -244,6 +245,27 @@
       <div id="dlg-body"></div>
       <div class="form-actions" id="dlg-actions"></div>
     </form>
+  </dialog>
+
+  <!-- Ouverture de booster -->
+  <dialog id="opening" class="scanner opening" aria-label="Ouvrir un booster">
+    <video id="op-video" playsinline muted autoplay></video>
+    <div id="op-frame" class="scan-frame"><b id="op-price-now" class="op-now"></b></div>
+    <div class="scan-top">
+      <button id="op-close" class="round-btn" aria-label="Fermer">✕</button>
+      <span id="op-set" class="op-title"></span>
+      <span class="scan-top-right">
+        <button id="op-switch" class="round-btn hidden" aria-label="Changer d'objectif">⟲</button>
+        <button id="op-torch" class="round-btn hidden" aria-label="Lampe">⚡</button>
+      </span>
+    </div>
+    <p id="op-tag" class="op-tag" aria-live="polite"></p>
+    <div class="op-bar">
+      <button id="op-more" type="button" class="btn foil hidden">+1, j’en ai une autre</button>
+      <div id="op-reel" class="op-reel"></div>
+      <div class="op-tot"><span><span id="op-count"></span><small id="op-diff"></small></span><strong id="op-total"></strong></div>
+      <div class="op-acts"><button id="op-undo" type="button" class="btn ghost">Annuler la dernière</button><button id="op-end" type="button" class="btn foil">Terminer</button></div>
+    </div>
   </dialog>
 
   <!-- Scanner caméra -->

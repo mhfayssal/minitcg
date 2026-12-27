@@ -28,6 +28,7 @@ Connexion Google via Firebase (projet `minitcg-bb0b0`, offre gratuite Spark). Sa
 - **Catalogue Pokémon FR et EN** : généré chaque nuit depuis TCGdex (toutes les cartes, recherche locale par nom FR ou EN, set ou numéro). **Prix** : API TCGdex appelée directement depuis le navigateur (gratuite, sans clé, prix Cardmarket en €).
 - **Prix Pokémon JP, Gundam, Dragon Ball, One Piece** : un workflow GitHub Actions planifié télécharge chaque soir les prix TCGplayer depuis tcgcsv.com, les compacte en JSON dans `public/data/` et déploie le tout sur GitHub Pages. Les dollars sont convertis en euros avec le taux BCE du jour.
 - **Cartes chinoises** : saisie manuelle avec prix manuel (pas de source de cote fiable), photo possible.
+- **Ouverture** : le mode « Ouvrir un booster » garde la caméra allumée et compare chaque carte posée aux empreintes d'images de l'extension choisie, dans le téléphone. Le numéro n'est lu que si l'image ne suffit pas. Rien n'entre dans le classeur avant le bilan.
 - **Scan** : la photo est lue dans le téléphone par Tesseract.js (OCR, chargé depuis jsDelivr la 1re fois puis en cache). L'appli lit le numéro imprimé (`025/165`, `GD01-001`, `FB01-139`, `BT12-136`) et propose les cartes correspondantes ; tu confirmes la bonne. Rien n'est envoyé à un serveur.
 
 ## Mise en route

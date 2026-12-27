@@ -25,16 +25,17 @@ export function hashGray128(gray) {
   const g = new Float64Array(N * N);
   for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) g[(y >> 2) * N + (x >> 2)] += gray[y * 128 + x] / 16;
   // DCT 2D des basses fréquences, dans l'ordre « zigzag » (u + v croissant) : on en garde 128
+  // en deux passes (colonnes puis lignes) : même résultat, six fois moins d'opérations
+  const col = new Float64Array(16 * N);
+  for (let u = 0; u < 16; u++) for (let y = 0; y < N; y++) {
+    const cy = COS[u * N + y];
+    for (let x = 0; x < N; x++) col[u * N + x] += g[y * N + x] * cy;
+  }
   const coef = [];
   for (const [u, v] of ZIGZAG) {
-    {
-      let s = 0;
-      for (let y = 0; y < N; y++) {
-        const cy = COS[u * N + y];
-        for (let x = 0; x < N; x++) s += g[y * N + x] * cy * COS[v * N + x];
-      }
-      coef.push(s);
-    }
+    let s = 0;
+    for (let x = 0; x < N; x++) s += col[u * N + x] * COS[v * N + x];
+    coef.push(s);
   }
   const sorted = coef.slice(1).sort((a, b) => a - b);
   const med = sorted[Math.floor(sorted.length / 2)];
@@ -59,16 +60,21 @@ export function hamming(a, b) {
 // gray : niveaux de gris W × H. Rééchantillonne la zone (x, y, w, h) en 128 × 128 (4 points par pixel).
 export function grayResample(gray, W, H, x, y, w, h) {
   const out = new Float64Array(128 * 128);
-  const px = (X, Y) => {
-    X = Math.min(W - 1.001, Math.max(0, X)); Y = Math.min(H - 1.001, Math.max(0, Y));
-    const x0 = X | 0, y0 = Y | 0, fx = X - x0, fy = Y - y0, k = y0 * W + x0;
-    return gray[k] * (1 - fx) * (1 - fy) + gray[k + 1] * fx * (1 - fy) + gray[k + W] * (1 - fx) * fy + gray[k + W + 1] * fx * fy;
+  // positions et poids calculés une fois par colonne et par ligne (deux points par pixel dans chaque sens)
+  const axis = (from, size, max) => {
+    const at = new Int32Array(256), f = new Float64Array(256), step = size / 128;
+    for (let i = 0; i < 256; i++) {
+      const p = Math.min(max - 1.001, Math.max(0, from + ((i >> 1) + 0.25) * step + (i & 1 ? step / 2 : 0)));
+      at[i] = p | 0; f[i] = p - at[i];
+    }
+    return [at, f];
   };
-  const sx = w / 128, sy = h / 128;
-  for (let j = 0; j < 128; j++) {
-    for (let i = 0; i < 128; i++) {
-      const X = x + (i + 0.25) * sx, Y = y + (j + 0.25) * sy;
-      out[j * 128 + i] = (px(X, Y) + px(X + sx / 2, Y) + px(X, Y + sy / 2) + px(X + sx / 2, Y + sy / 2)) / 4;
+  const [X, FX] = axis(x, w, W), [Y, FY] = axis(y, h, H);
+  for (let j = 0; j < 256; j++) {
+    const r = Y[j] * W, fy = FY[j], gy = 1 - fy, o = (j >> 1) * 128;
+    for (let i = 0; i < 256; i++) {
+      const k = r + X[i], fx = FX[i], gx = 1 - fx;
+      out[o + (i >> 1)] += ((gray[k] * gx + gray[k + 1] * fx) * gy + (gray[k + W] * gx + gray[k + W + 1] * fx) * fy) / 4;
     }
   }
   return out;
@@ -77,11 +83,13 @@ export function grayResample(gray, W, H, x, y, w, h) {
 export const hashRegion = (gray, W, H, x, y, w, h) => hashGray128(grayResample(gray, W, H, x, y, w, h));
 
 // Plusieurs cadrages autour de la carte repérée (échelle et décalage), pour rattraper un repérage approximatif
-export function hashVariants(gray, W, H, rect) {
+// quick : carte bien repérée, on se contente des cadrages proches (4 fois plus rapide)
+export function hashVariants(gray, W, H, rect, quick = false) {
+  const steps = quick ? [-0.04, 0, 0.04] : [-0.08, -0.04, 0, 0.04, 0.08];
   const out = [];
-  for (const s of [0.84, 0.9, 0.96, 1.02, 1.08, 1.15]) {
-    for (const dy of [-0.08, -0.04, 0, 0.04, 0.08]) {
-      for (const dx of [-0.08, -0.04, 0, 0.04, 0.08]) {
+  for (const s of quick ? [0.84, 0.9, 0.96, 1.02] : [0.84, 0.9, 0.96, 1.02, 1.08, 1.15]) {
+    for (const dy of steps) {
+      for (const dx of steps) {
         const w = rect.w * s, h = rect.h * s;
         out.push(hashRegion(gray, W, H, rect.x + (rect.w - w) / 2 + dx * rect.w, rect.y + (rect.h - h) / 2 + dy * rect.h, w, h));
       }
@@ -122,3 +130,4 @@ export function searchIndex(index, hashes, top = 8, maxD = Math.round(BITS * 0.3
 // Réponse « sûre » : très proche, et nettement devant la suivante (seuils proportionnels à la taille de l'empreinte)
 export const SURE_D = Math.round(BITS * 0.19), SURE_GAP = Math.round(BITS * 0.05), MAYBE_D = Math.round(BITS * 0.26);
 export const isSure = (found) => found.length > 0 && found[0].d <= SURE_D && (!found[1] || found[1].d >= found[0].d + SURE_GAP);
+export const imageThresholds = { sure: SURE_D, gap: SURE_GAP, maybe: MAYBE_D };
