@@ -620,6 +620,7 @@ async function main() {
     }
     cs.sets.sort((p, q) => q[3].localeCompare(p[3]));
     const jpNames = [...new Set([...jpByProduct.values()].map((r) => r[2]))];
+    console.log(`  extensions japonaises SV et M : ${jpNames.filter((n) => /^(sv|m\d)|deck|starter/i.test(n)).join(' | ')}`);
     for (const x of cs.sets) {
       const names = new Set(csSources(x, jpNames));
       const absent = (x[5] ?? []).filter((c) => !csSources([x[0], '', 0, '', '', [c]], jpNames).length);
