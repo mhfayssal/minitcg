@@ -211,3 +211,36 @@ test('nouvelle version : rechargement seul si rien n’a été touché, bouton s
   assert.equal(await pg.evaluate(() => fetch('data/sorties.json').then((r) => r.json()).then((d) => d.items.length)), 4);
   await pg.context().setOffline(false);
 });
+
+test('scan en chinois simplifié : le numéro suffit si l’extension suit la numérotation japonaise', async () => {
+  const M6A = 'M6a: MEGA Expansion 30th Celebration';
+  const jp = DATA['pokemon-jp'];
+  DATA['pokemon-jp'] = { currency: 'USD', cards: [['x1', 'Alolan Exeggutor - 104/103', M6A, '104/103', 'Art Rare', { normal: 10 }, '', '', 'M6a'], ['x2', 'Autre carte', 'X1: Autre', '104/103', 'C', { normal: 1 }, '', '', 'X1']] };
+  DATA['pokemon-cs'] = { currency: 'EUR', sets: [['30thC', '30th Celebration', 103, '', 'M6a'], ['CSV9.5C', '太晶盛聚', 208, '2026-06-12']], cards: [] };
+  try {
+    const pg = await open();
+    // la lecture de l'image est remplacée par son résultat : on vérifie ce que l'appli en fait
+    await pg.route('**/scan.js*', async (r) => {
+      const src = await readFile(new URL('scan.js', PUB), 'utf8');
+      const cut = 'export async function scanCard(';
+      assert.ok(src.includes(cut));
+      return r.fulfill({ contentType: 'text/javascript', body: src.replace(cut, `export async function scanCard() {
+        const photo = document.createElement('canvas'); photo.width = 63; photo.height = 88;
+        return { pokemon: [{ n: 104, total: 103, raw: '104/103' }], codes: [], promos: [], setCodes: [], text: '', thumb: '', slab: null, photo, rect: null };
+      }
+      async function realScan(`) });
+    });
+    await pg.reload();
+    await pg.waitForTimeout(500);
+    await pg.evaluate(() => { document.querySelector('.dock [data-view=add]').click(); });
+    await pg.evaluate(() => { [...document.querySelectorAll('#view-add button')].find((b) => /simplifi/i.test(b.textContent)).click(); });
+    await pg.setInputFiles('#scan-input', { name: 'c.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
+    await pg.waitForSelector('#dlg[open]');
+    const v = await pg.evaluate(() => Object.fromEntries([...document.querySelectorAll('#dlg input[name],#dlg select[name]')].map((e) => [e.name, e.value])));
+    assert.equal(v.number, '104/103');
+    assert.equal(v.set, '30thC 30th Celebration');
+    assert.match(await pg.innerText('#dlg'), /Alolan Exeggutor[\s\S]*9,00/);
+    assert.deepEqual(pg.errors, []);
+    await pg.context().close();
+  } finally { DATA['pokemon-jp'] = jp; delete DATA['pokemon-cs']; }
+});

@@ -604,7 +604,13 @@ async function main() {
   await writeFile(new URL('sealed.json', OUT), JSON.stringify({ currency: 'EUR', cards: sealedRows }));
   const cn = await buildChineseCatalog(jpByProduct, meta.usdToEur);
   const cs = await buildSimplifiedCatalog(jpByProduct, meta.usdToEur);
-  if (cs) await writeFile(new URL('pokemon-cs.json', OUT), JSON.stringify(cs));
+  if (cs) {
+    // extensions chinoises simplifiées absentes de TCGdex ; jp = extension japonaise aux mêmes numéros
+    const extra = JSON.parse(await readFile(new URL('./cs-sets.json', import.meta.url), 'utf8')).filter((x) => !cs.sets.some((s) => s[0].toLowerCase() === x.id.toLowerCase()));
+    cs.sets.unshift(...extra.map((x) => [x.id, x.name, x.total, '', x.jp]));
+    for (const x of extra) console.log(`  CN simplifié ${x.id} : ${[...jpByProduct.values()].filter((r) => r[2].startsWith(`${x.jp}:`)).length} cartes japonaises équivalentes (${x.jp})`);
+    await writeFile(new URL('pokemon-cs.json', OUT), JSON.stringify(cs));
+  }
   if (jaNames.size) {
     // ajoute le nom japonais aux cartes du catalogue JP (champ alias), puis réécrit le fichier
     const file = new URL('pokemon-jp.json', OUT);
