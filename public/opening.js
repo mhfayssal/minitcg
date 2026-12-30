@@ -247,6 +247,7 @@ export function createOpening(x) {
     if (known) { last = known.ref; showCard(known, true); return; }
     const r = rows[0], v = plain(r);
     const item = { ref: String(r[0]), variant: v, qty: 1, eur: priceOf(r, v), sure, alts: rows.map((q) => String(q[0])) };
+    if (csx && /^[A-Z]{3}$/.test(r[3])) item.number = r[3]; // énergie de base : un code, pas de numéro
     ses.items.push(item);
     last = item.ref;
     store();

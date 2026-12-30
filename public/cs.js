@@ -23,3 +23,16 @@ export function csSetsFor(sets, jpSet, total) {
 // « Pikachu - 025/165 (Master Ball) » → « pikachu » : même Pokémon, même illustration rééditée ailleurs
 export const plainName = (n) => String(n ?? '').replace(/\s+-\s+.*$/, '').replace(/\s*[([].*$/, '').trim().toLowerCase();
 export const isOldJp = (jpSet) => /^sm?\d/.test(code(jpSet));
+
+// ---------- Énergies de base ----------
+// Elles n'ont pas de numéro, seulement un code devant l'illustrateur : « M6a FIG Illus. … », « 30th C MET Illus. … »
+export const ENERGY = {
+  GRA: ['Plante', 'Grass', '草'], FIR: ['Feu', 'Fire', '火'], WAT: ['Eau', 'Water', '水'], LIG: ['Électrique', 'Lightning', '雷'],
+  PSY: ['Psy', 'Psychic', '超'], FIG: ['Combat', 'Fighting', '斗'], DAR: ['Obscurité', 'Darkness', '恶'], MET: ['Métal', 'Metal', '钢'],
+};
+// « Illus. » est écrit très petit : lu « lus », « Hus », « ius », « Ilys »… Le code seul ne suffit pas, il faut les deux.
+export const energyIn = (text) => String(text ?? '').match(/(?<![A-Za-z0-9])(GRA|FIR|WAT|LIG|PSY|FIG|DAR|MET)[\s|.,)}\]-]{1,4}[A-Za-z1|]{0,4}[uy]s(?![a-z])/)?.[1] ?? null;
+// sigle « 30th C » du chinois simplifié, « th » étant minuscule : lu « 30 C », « 304 C », « 30 CIP »
+export const isCs30 = (text) => /(?<!\d)30\S{0,3}\s?C/.test(String(text ?? ''));
+export const energyOf = (name) => Object.keys(ENERGY).find((k) => new RegExp(`^basic ${ENERGY[k][1]} energy`, 'i').test(name ?? '')) ?? null;
+export const energyName = (code, cs = true) => `Énergie ${ENERGY[code][0]} de base${cs ? ` · 基本${ENERGY[code][2]}能量` : ''}`;

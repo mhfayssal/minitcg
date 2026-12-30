@@ -1,3 +1,4 @@
+import { energyIn, isCs30 } from './cs.js';
 import { hashVariants } from './phash.js';
 // Scan de carte : photo → OCR (Tesseract.js, dans le navigateur) → numéro de carte.
 
@@ -50,7 +51,7 @@ export function parseNumbers(raw) {
   // numéros de promo asiatiques : « 217/M-P », « 011/30TH-P », « 045/SV-P », « 123/S-P »
   const promos = [...text.matchAll(/(?<![\d/])(\d{1,3})\s*\/\s*(\d{1,2}\s?T[HN]|[A-Z]{1,3}\d?)\s*[-–_~.]\s*P\b/g)]
     .map((m) => { const set = `${m[2].replace(/\s?T[HN]$/, 'th')}-P`; return { n: Number(m[1]), set, raw: `${m[1]}/${set}` }; });
-  return { pokemon: uniq(pokemon, (p) => p.raw), codes: uniq(codes, (c) => c), promos: uniq(promos, (p) => p.raw), setCodes: [...setCodes].slice(0, 60) };
+  return { pokemon: uniq(pokemon, (p) => p.raw), codes: uniq(codes, (c) => c), promos: uniq(promos, (p) => p.raw), setCodes: [...setCodes].slice(0, 60), energy: energyIn(raw) };
 }
 
 // ---------- Image ----------
@@ -520,7 +521,7 @@ export async function scanCard(file, onProgress) {
     { crop: { y0: 0.55, y1: 1, x0: 0.35, x1: 1, targetW: 1800 }, psm: '11' },
     { crop: { targetW: 1600 }, psm: '3' },
   ];
-  let text = '';
+  let text = '', extra = 0;
   // si la carte est repérée sur la photo, on lit d'abord ses zones de numéro, comme le scanner en direct
   const card = detectCard(bmp);
   if (card) {
@@ -542,7 +543,9 @@ export async function scanCard(file, onProgress) {
     text += `\n${await readZone(worker, prepare(bmp, crop), psm, crop.adaptive)}`;
     const found = parseNumbers(text);
     // la photo reste jointe : illustration et nom chinois servent si le numéro ne mène à aucune carte
-    if (found.pokemon.length || found.codes.length || found.promos.length) return { ...found, text, thumb, slab, photo: bmp, rect: card ?? undefined };
+    // énergie de base : pas de numéro à attendre, mais quelques lectures de plus pour le sigle de l'extension
+    const energy = found.energy && (isCs30(text) || ++extra > 4);
+    if (found.pokemon.length || found.codes.length || found.promos.length || energy) return { ...found, text, thumb, slab, photo: bmp, rect: card ?? undefined };
   }
   return { ...parseNumbers(text), text, thumb, photo: bmp, rect: card ?? undefined, live: !!card, slab };
 }
@@ -706,7 +709,8 @@ export class LiveScanner {
   }
 
   async loop() {
-    const recent = []; let tries = 0, nameTried = false, skipped = 0, sharpMax = 0;
+    const recent = [];
+    let energyText = ''; let tries = 0, nameTried = false, skipped = 0, sharpMax = 0;
     while (this.running) {
       const rect = this.getFrameRect();
       if (!rect || this.video.readyState < 2) { await sleep(200); continue; }
@@ -734,15 +738,16 @@ export class LiveScanner {
       const data = { text: await readZone(this.worker, crop, band.psm, band.adaptive) };
       if (!this.running) return;
       const found = parseNumbers(data.text);
-      const key = found.pokemon[0]?.raw ?? found.codes[0] ?? found.promos[0]?.raw ?? '';
+      const key = found.pokemon[0]?.raw ?? found.codes[0] ?? found.promos[0]?.raw ?? (found.energy ? `Énergie ${found.energy}` : '');
+      if (found.energy) energyText += `\n${data.text}`;
       // validation quand le même numéro revient deux fois parmi les 8 dernières lectures
       // (les zones alternent : un numéro Gundam en haut n'est lu qu'une lecture sur trois)
       recent.push(key);
       if (recent.length > 8) recent.shift();
       if (key) {
         const hits = recent.filter((k) => k === key).length;
-        this.onStatus?.(hits >= 2 ? `Numéro ${key} lu` : `Je lis ${key}… garde la carte immobile`);
-        if (hits >= 2) return this.finish(found, data.text, rect);
+        this.onStatus?.(hits >= 2 ? `${found.energy ? '' : 'Numéro '}${key} lu` : `Je lis ${key}… garde la carte immobile`);
+        if (hits >= 2) return this.finish(found, `${data.text}${energyText}`, rect);
       } else if (tries > 4 && state === 'ok') {
         this.onStatus?.(tries > 12
           ? 'Toujours flou ? Recule un peu, touche l’image pour la mise au point, ou change d’objectif ⟲'

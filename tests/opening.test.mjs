@@ -295,3 +295,42 @@ test('photo d’une carte en chinois simplifié : extension trouvée grâce au t
   assert.deepEqual(pg.errors, []);
   await pg.context().close();
 });
+
+test('énergies de base : reconnues au code devant l’illustrateur, jamais au copyright', async () => {
+  const { energyIn, isCs30, energyOf, energyName } = await import('../public/cs.js');
+  // lectures réelles de deux cartes « 30th C »
+  assert.equal(energyIn('TTT ® ’ Ba MET Hus. YOSHIROTTEN ©2026 Pokémon/Nintendo'), 'MET');
+  assert.equal(energyIn('db 304 C FIG ius. YOSHIROTIEN'), 'FIG');
+  assert.equal(energyIn('M6a 104/103 AR Illus. Ayumi Odashima'), null);
+  assert.equal(energyIn('FIG ©2026 Pokémon'), null);
+  assert.ok(isCs30('db 304 C FIG ius') && isCs30('[30 CI1%3) Hus') && !isCs30('M6a FIG lus. ©2026 Creatures'));
+  assert.equal(energyOf('Basic Fighting Energy (Mirror Holo)'), 'FIG');
+  assert.equal(energyOf('Nitro Fire Energy'), null);
+  assert.equal(energyName('MET'), 'Énergie Métal de base · 基本钢能量');
+});
+
+test('photo d’une énergie chinoise en « Tous les jeux » : fiche prête, et pas « Poke-lun TV »', async () => {
+  Object.assign(DATA, CS);
+  const jp = DATA['pokemon-jp'], cs = DATA['pokemon-cs'];
+  DATA['pokemon-jp'] = { ...jp, cards: [...jp.cards, [900, 'Poke-lun TV\'s Pikachu and Friends - S-P', 'S-P: Promo', '', 'Promo', { Normal: 400 }, '', '', 'S-P'], [901, 'Basic Fighting Energy', 'M6a: 30th', 'FIG', 'R', { Normal: 0.2 }, '', '', 'M6a'], [902, 'Basic Fighting Energy', 'MF: Deck', 'FIG', 'None', { Normal: 0.5 }, '', '', 'MF']] };
+  DATA['pokemon-cs'] = { ...cs, sets: [['30thC', '30th Celebration', 103, '2026-09-16', 'M6a', ['M6a']], ...cs.sets] };
+  try {
+    const pg = await open({ ocr: true });
+    const png = await pg.evaluate(() => { const c = document.createElement('canvas'); c.width = 700; c.height = 960; const x = c.getContext('2d'); x.fillStyle = '#e6e6ee'; x.fillRect(0, 0, 700, 960); x.drawImage(cam.art(40), 120, 150, 460, 643); return c.toDataURL('image/png').split(',')[1]; });
+    const scan = async (text) => { await pg.evaluate((t) => { cam.text = t; }, text); await pg.setInputFiles('#scan-input', { name: 'c.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') }); };
+    await pg.click('.dock [data-view=add]');
+    await scan('304 C FIG ius. YOSHIROTIEN ©2026 Poke mon/Nintendo');
+    await pg.waitForSelector('#dlg[open]');
+    const v = await pg.evaluate(() => Object.fromEntries([...document.querySelectorAll('#dlg input[name],#dlg select[name]')].map((e) => [e.name, e.value])));
+    assert.deepEqual([v.name, v.set, v.number], ['Énergie Combat de base · 基本斗能量', '30thC 30th Celebration', 'FIG']);
+    await pg.evaluate(() => document.querySelector('#dlg').close());
+    await scan('M6a FIG lus. YOSHIROTTEN'); // version japonaise : plusieurs possibles, on choisit
+    await pg.waitForFunction(() => /Touche celle/.test(document.querySelector('#search-status').textContent));
+    assert.equal(await pg.locator('#results li').count(), 2);
+    await scan('©2026 Poke mon/Nintendo/Creatures');
+    await pg.waitForFunction(() => /illisible/.test(document.querySelector('#search-status').textContent));
+    assert.doesNotMatch(await pg.innerText('#results'), /Poke-lun/);
+    assert.deepEqual(pg.errors, []);
+    await pg.context().close();
+  } finally { DATA['pokemon-jp'] = jp; DATA['pokemon-cs'] = cs; }
+});
