@@ -48,9 +48,10 @@ before(async () => {
 });
 after(async () => { await browser?.close(); server?.close(); });
 
-async function open({ width = 360, sw = 'block' } = {}) {
-  const ctx = await browser.newContext({ viewport: { width, height: 740 }, serviceWorkers: sw, hasTouch: true, locale: 'fr-FR', timezoneId: 'Europe/Paris' });
+async function open({ width = 360, sw = 'block', scale = 1, images = null } = {}) {
+  const ctx = await browser.newContext({ viewport: { width, height: 740 }, deviceScaleFactor: scale, serviceWorkers: sw, hasTouch: true, locale: 'fr-FR', timezoneId: 'Europe/Paris' });
   await ctx.route((u) => u.hostname !== 'localhost', (r) => r.abort());
+  if (images) await ctx.route('**/product/**', images);
   await ctx.addInitScript(() => { localStorage.setItem('classeur-welcome', '1'); localStorage.setItem('classeur-install-hidden', '1'); });
   const pg = await ctx.newPage();
   pg.errors = [];
@@ -271,11 +272,43 @@ test('fiche : rareté expliquée, chance de tirage et numéro secret', async () 
     await pg.waitForSelector('.alt-name');
     assert.equal(await pg.innerText('#sheet-name'), 'Noadkoko d’Alola');
     assert.equal(await pg.innerText('.alt-name'), 'Alolan Exeggutor');
-    await pg.waitForFunction(() => /_in_1000x1000/.test(document.querySelector('#sheet .big-card img')?.src));
     await pg.waitForTimeout(500); await shot(pg, 'fiche-jp');
     const plain = await openCard(pick((c) => c.source === 'pokemon-fr' && c.rarity === 'Commune'));
     assert.match(plain, /Commune/); assert.doesNotMatch(plain, /booster sur/);
     assert.deepEqual(pg.errors ?? [], []);
     await pg.context().close();
   } finally { Object.assign(set, keep); own.pop(); DATA['pokemon-jp'].cards.pop(); }
+});
+
+test('images : nettes selon la place et l’écran, repli si une taille manque, vignette gardée hors connexion', async () => {
+  const { sharperUrls, biggest } = await import('../public/images.js');
+  const T = (s) => `https://tcgplayer-cdn.tcgplayer.com/product/7_${s}.jpg`, D = (s) => `https://assets.tcgdex.net/fr/sv/sv01/001/${s}.webp`;
+  assert.deepEqual(sharperUrls(T('200w'), 132), []);
+  assert.deepEqual(sharperUrls(T('200w'), 315), [T('400w'), T('in_1000x1000')]);
+  assert.deepEqual(sharperUrls(T('200w'), 840), [T('in_1000x1000')]);
+  assert.deepEqual(sharperUrls(T('400w'), 400), []);
+  assert.deepEqual(sharperUrls(D('low'), 5000), [D('high')]);
+  assert.deepEqual(sharperUrls('data:image/png;base64,xx', 900), []);
+  assert.equal(biggest(D('low')), D('high'));
+
+  const mine = Array.from({ length: 9 }, (_, i) => ({ uid: `im${i}`, source: 'pokemon-jp', refId: 9000 + i, name: `Image ${i}`, set: 'M6a: Test', number: `00${i}/080`, rarity: '', game: 'Pokémon', lang: 'JP', qty: 1, condition: 'NM', variant: 'Normal', img: `https://tcgplayer-cdn.tcgplayer.com/product/${9000 + i}_200w.jpg`, price: { value: 900 + i, currency: 'EUR', at: Date.now() }, addedAt: Date.now() + 1e7 + i, updatedAt: Date.now(), hist: [] }));
+  own.push(...mine);
+  try {
+    for (const has400 of [true, false]) {
+      const asked = [];
+      const pg = await open({ scale: 3, images: (r) => {
+        const u = r.request().url(); asked.push(u);
+        const w = u.includes('_200w') ? 200 : u.includes('_400w') ? 400 : 1000;
+        return w === 400 && !has400 ? r.fulfill({ status: 404 }) : r.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${Math.round(w * 88 / 63)}"><rect width="100%" height="100%" fill="#7a5"/></svg>` });
+      } });
+      await click(pg, '.dock [data-view=binder]'); await click(pg, '#binder-mode [data-m=cards]');
+      const want = has400 ? '_400w' : '_in_1000x1000';
+      await pg.waitForFunction((w) => { const l = [...document.querySelectorAll('#binder .tcg img[src*="/product/900"]')]; return l.length >= 6 && l.filter((e) => e.src.includes(w)).length >= 6; }, want, { timeout: 8000 });
+      await pg.evaluate(() => document.querySelector('#binder [data-uid="im8"]').click());
+      await pg.waitForFunction(() => /_in_1000x1000/.test(document.querySelector('#sheet .big-card img')?.src));
+      assert.equal(new Set(asked).size, asked.length, 'aucune image demandée deux fois');
+      assert.deepEqual(pg.errors, []);
+      await pg.context().close();
+    }
+  } finally { own.splice(-mine.length); }
 });

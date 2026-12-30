@@ -8,6 +8,7 @@ import { makeDex, GEN_LABELS, frenchName } from './dex.js';
 import { scoreRow } from './importer.js';
 import { createRadar } from './radar.js';
 import { createOpening, setIndex } from './opening.js';
+import { watchImages, bestSrc, biggest } from './images.js';
 import { rarityInfo, secretOf, oneInOf, verdictOf, LEGEND } from './rarity.js';
 import './alerts.js';
 const { ClasseurAlerts } = globalThis;
@@ -267,7 +268,7 @@ function cardEl(c, { holo = false, cls = '' } = {}) {
     return `<div class="tcg sealed-box ${cls}"><div class="box-art"><span class="box-type">${esc(c.number || 'Scellé')}</span><span class="box-name">${esc(c.name)}</span></div></div>`;
   }
   const inner = c.img
-    ? `<img src="${esc(c.img)}" alt="${esc(c.name)}" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg',textContent:this.alt}))">`
+    ? `<img src="${esc(bestSrc(c.img))}" alt="${esc(c.name)}" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg',textContent:this.alt}))">`
     : `<div class="noimg">${esc(c.name)}</div>`;
   return `<div class="tcg ${holo ? 'holo' : ''} ${isGraded(c) ? 'slab' : ''} ${cls}">${inner}${isGraded(c) ? slabLabel(c) : ''}</div>`;
 }
@@ -1107,6 +1108,8 @@ function binderPages(b, slots, per) {
   for (const g of groups) for (let i = 0; i < g.items.length; i += per) pages.push({ gen: g.gen, items: g.items.slice(i, i + per) });
   return pages;
 }
+// images partagées : la plus grande taille, sinon la vignette
+const loadSharp = async (src) => (src && biggest(src) !== src && await loadImg(biggest(src))) || loadImg(src);
 const imgCache = new Map();
 function loadImg(src) {
   if (!src) return Promise.resolve(null);
@@ -1175,7 +1178,7 @@ async function drawBinderImage(b, slots, pageIdx) {
   const px = (W - gridW) / 2 - pad, py = top;
   ctx.fillStyle = '#211e38'; ctx.beginPath(); ctx.roundRect(px, py, gridW + pad * 2, gridH + pad * 2, 28); ctx.fill();
   ctx.strokeStyle = 'rgba(239,234,248,.09)'; ctx.lineWidth = 2; ctx.stroke();
-  const imgs = await Promise.all(page.items.map((s) => loadImg(s.card?.img || (s.species ? sprite(s.species.id) : s.row ? rowFromIndex(b.source, s.row).img : ''))));
+  const imgs = await Promise.all(page.items.map((s) => loadSharp(s.card?.img || (s.species ? sprite(s.species.id) : s.row ? rowFromIndex(b.source, s.row).img : ''))));
   for (let i = 0; i < cols * rowsN; i++) {
     const s = page.items[i];
     const x = px + pad + (i % cols) * (cw + gap), y = py + pad + Math.floor(i / cols) * (ch + gap);
@@ -1512,15 +1515,6 @@ async function fillName(c) {
   const el = $('#sheet-name'), fr = frenchName(await loadDex().catch(() => null), c.name);
   if (fr && el?.isConnected && fr !== shortName(c)) { el.textContent = fr; el.insertAdjacentHTML('afterend', `<p class="alt-name">${esc(shortName(c))}</p>`); }
 }
-// la vignette suffit dans les listes ; en grand elle est floue, on charge la version nette puis on la remplace
-function sharpen(img) {
-  const big = img?.getAttribute('src')?.replace(/_200w\.jpg$/, '_in_1000x1000.jpg').replace(/\/low\.webp$/, '/high.webp');
-  if (!big || big === img.getAttribute('src')) return;
-  const im = new Image();
-  im.onload = () => { if (img.isConnected) img.src = big; };
-  im.src = big;
-}
-
 // ---------- Rareté ----------
 const ASIAN = ['pokemon-jp', 'pokemon-cn', 'pokemon-cs'];
 // Rareté d'une carte du catalogue Pokémon (row : ligne du catalogue src), taux de tirage compris. null si on ne sait pas.
@@ -1590,7 +1584,7 @@ async function drawPull({ img, name, sub, price, r, total, paid }) {
   ctx.textAlign = 'center';
   ctx.fillStyle = '#efeaf8'; ctx.font = `800 54px ${F}`; ctx.fillText('Ma plus belle carte', W / 2, 100);
   const cw = 470, ch = Math.round(cw * 88 / 63), x = (W - cw) / 2, y = 140;
-  const im = await loadImg(img).catch(() => null);
+  const im = await loadSharp(img).catch(() => null);
   ctx.save(); ctx.beginPath(); ctx.roundRect(x, y, cw, ch, 24); ctx.clip();
   ctx.fillStyle = '#2b2747'; ctx.fillRect(x, y, cw, ch);
   if (im) { const k = Math.max(cw / im.width, ch / im.height); ctx.drawImage(im, x + (cw - im.width * k) / 2, y + (ch - im.height * k) / 2, im.width * k, im.height * k); }
@@ -1690,7 +1684,6 @@ function openSheet(c) {
   fillMarket(c);
   fillRarity(c);
   fillName(c);
-  sharpen($('#sheet-body .big-card img'));
   bindTilt($('#sheet-body .big-card'));
   const sheet = $('#sheet');
   sheet.onclick = async (e) => {
@@ -4520,6 +4513,7 @@ social.setIdentity(() => { const me = myIdentity(); return { name: me.name, phot
 sync.start();
 window.addEventListener('online', () => sync.schedule());
 
+watchImages();
 bindScrub();
 renderInstall();
 $('#install-banner-btn').onclick = installApp;
