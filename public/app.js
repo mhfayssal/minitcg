@@ -4,7 +4,7 @@ import { buildIndex, mergeIndex, searchIndex, isSure, MAYBE_D, SURE_GAP } from '
 import { csSources, csSetsFor, plainName, isOldJp, isCs30, ENERGY, energyOf, energyName } from './cs.js';
 import { createSync, publicCard } from './sync.js';
 import * as social from './social.js';
-import { makeDex, GEN_LABELS } from './dex.js';
+import { makeDex, GEN_LABELS, frenchName } from './dex.js';
 import { scoreRow } from './importer.js';
 import { createRadar } from './radar.js';
 import { createOpening, setIndex } from './opening.js';
@@ -1504,6 +1504,23 @@ function marketHtml(c, row) {
     <div class="stat-row">${cell(a7, 'moyenne 7 jours')}${cell(a30, 'moyenne 30 jours')}
       <div><span class="${delta == null ? '' : delta >= 0 ? 'up' : 'down'}">${delta == null ? '—' : pct(delta)}</span><small>cote vs 30 jours</small></div></div>`;
 }
+// le numéro est déjà affiché dessous : « Alolan Exeggutor - 104/103 » → « Alolan Exeggutor »
+const shortName = (c) => (c.number ? String(c.name ?? '').replace(` - ${c.number}`, '') : c.name);
+// cartes japonaises et chinoises : le catalogue les nomme en anglais, on affiche le nom français et l'original dessous
+async function fillName(c) {
+  if (!['pokemon-jp', 'pokemon-cn'].includes(c.source)) return;
+  const el = $('#sheet-name'), fr = frenchName(await loadDex().catch(() => null), c.name);
+  if (fr && el?.isConnected && fr !== shortName(c)) { el.textContent = fr; el.insertAdjacentHTML('afterend', `<p class="alt-name">${esc(shortName(c))}</p>`); }
+}
+// la vignette suffit dans les listes ; en grand elle est floue, on charge la version nette puis on la remplace
+function sharpen(img) {
+  const big = img?.getAttribute('src')?.replace(/_200w\.jpg$/, '_in_1000x1000.jpg').replace(/\/low\.webp$/, '/high.webp');
+  if (!big || big === img.getAttribute('src')) return;
+  const im = new Image();
+  im.onload = () => { if (img.isConnected) img.src = big; };
+  im.src = big;
+}
+
 // ---------- Rareté ----------
 const ASIAN = ['pokemon-jp', 'pokemon-cn', 'pokemon-cs'];
 // Rareté d'une carte du catalogue Pokémon (row : ligne du catalogue src), taux de tirage compris. null si on ne sait pas.
@@ -1551,7 +1568,10 @@ async function fillRarity(c) {
   if (!['pokemon-fr', 'pokemon-en', ...ASIAN].includes(key) || !src) return;
   const el = $('#sheet-rarity');
   try {
-    const row = catalogOf(await loadIndex(src))?.byRef.get(key === 'pokemon-cs' ? c.est.refId : c.refId);
+    const ref = key === 'pokemon-cs' ? c.est.refId : c.refId;
+    // hors connexion, la rareté enregistrée avec la carte suffit
+    const byRef = catalogOf(await loadIndex(src).catch(() => null))?.byRef;
+    const row = byRef?.get(ref) ?? byRef?.get(Number(ref));
     const r = await rarityFor({ key, src, row, rarity: c.rarity, number: c.number, variant: c.variant, value: rawEur(c) });
     if (r && el?.isConnected) { el.innerHTML = rarityHTML(r); el.hidden = false; }
   } catch {}
@@ -1640,7 +1660,7 @@ function openSheet(c) {
       <div class="grabber"></div>
       ${cardEl(c, { holo: true, cls: 'big-card' })}
       <div class="sheet-title">
-        <h2>${esc(c.name)}</h2>
+        <h2 id="sheet-name">${esc(shortName(c))}</h2>
         <p>${isSealed(c) ? sealedSub(c) : `${esc(c.set)}${c.number ? ` · n° ${esc(c.number)}` : ''} · ${esc(langLabel(c.lang))} · ${isGraded(c) ? `<b class="grade-chip ${c.grading?.grade === '10' ? 'ten' : ''}">${esc(gradeText(c))}</b>${c.grading?.subs?.length ? ` · ${esc(c.grading.subs.join(' / '))}` : ''}${c.grading?.cert ? ` · certificat ${esc(c.grading.cert)}` : ''}` : esc(c.condition)}${c.qty > 1 ? ` · ${c.qty} exemplaires` : ''}`}</p>
       </div>
       <div class="stat-row">
@@ -1669,6 +1689,8 @@ function openSheet(c) {
   if (svg) drawChart(svg, pts, { w: 340, h: 70, id: 'gmini' });
   fillMarket(c);
   fillRarity(c);
+  fillName(c);
+  sharpen($('#sheet-body .big-card img'));
   bindTilt($('#sheet-body .big-card'));
   const sheet = $('#sheet');
   sheet.onclick = async (e) => {

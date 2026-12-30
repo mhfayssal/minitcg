@@ -248,8 +248,12 @@ test('scan en chinois simplifié : le numéro suffit si l’extension suit la nu
 test('fiche : rareté expliquée, chance de tirage et numéro secret', async () => {
   const set = DATA.ev.sets[0], keep = { ...set };
   Object.assign(set, { id: 'Extension Alpha', byRarity: [{ label: 'Illustration spéciale', cards: 10, avg: 90, oneIn: 80 }] });
+  const row = [716900, 'Alolan Exeggutor - 104/103', 'M6a: MEGA Expansion 30th Celebration', '104/103', 'Art Rare', { Holofoil: 1.86 }, '', '', 'M6A'];
+  DATA['pokemon-jp'].cards.push(row);
+  own.push({ uid: 'u1-99', source: 'pokemon-jp', refId: '716900', name: row[1], set: row[2], number: row[3], rarity: '', game: 'Pokémon', lang: 'CN', qty: 2, condition: 'NM', variant: 'Holofoil', img: 'https://tcgplayer-cdn.tcgplayer.com/product/716900_200w.jpg', price: { value: 1.86, currency: 'USD', at: Date.now() }, addedAt: Date.now() + 1e6, updatedAt: Date.now(), hist: [] });
   try {
     const pg = await open();
+    await pg.route('**/product/**', (r) => r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="63" height="88"><rect width="63" height="88" fill="#7a5"/></svg>' }));
     await click(pg, '.dock [data-view=binder]'); await click(pg, '#binder-mode [data-m=cards]');
     const openCard = async (id) => { await pg.evaluate((u) => { document.querySelector('#sheet').close(); document.querySelector(`#binder [data-uid="${u}"]`).click(); }, id); await pg.waitForSelector('#sheet-rarity:not([hidden])'); return pg.innerText('#sheet-rarity'); };
     const uids = await pg.evaluate(() => [...document.querySelectorAll('#binder [data-uid]')].map((e) => e.dataset.uid));
@@ -261,9 +265,17 @@ test('fiche : rareté expliquée, chance de tirage et numéro secret', async () 
     assert.equal(await pg.locator('.rar-legend li').count(), 8);
     assert.deepEqual(await overflow(pg), []);
     await pg.evaluate(() => document.querySelector('#sheet-rarity').scrollIntoView()); await shot(pg, 'rarete');
+    // carte japonaise rangée en « CN », comme après un scan : lettres, nom français, image nette
+    const jp = await openCard('u1-99');
+    assert.match(jp, /AR[\s\S]*Illustration rare[\s\S]*Numéro 104 sur 103/);
+    await pg.waitForSelector('.alt-name');
+    assert.equal(await pg.innerText('#sheet-name'), 'Noadkoko d’Alola');
+    assert.equal(await pg.innerText('.alt-name'), 'Alolan Exeggutor');
+    await pg.waitForFunction(() => /_in_1000x1000/.test(document.querySelector('#sheet .big-card img')?.src));
+    await pg.waitForTimeout(500); await shot(pg, 'fiche-jp');
     const plain = await openCard(pick((c) => c.source === 'pokemon-fr' && c.rarity === 'Commune'));
     assert.match(plain, /Commune/); assert.doesNotMatch(plain, /booster sur/);
     assert.deepEqual(pg.errors ?? [], []);
     await pg.context().close();
-  } finally { Object.assign(set, keep); }
+  } finally { Object.assign(set, keep); own.pop(); DATA['pokemon-jp'].cards.pop(); }
 });

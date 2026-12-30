@@ -44,3 +44,15 @@ test('cartes secrètes et verdicts', () => {
   assert.equal(verdictOf(2, 8, 5), '');
   assert.equal(verdictOf(3, 0, 5), '');
 });
+
+test('nom français des cartes japonaises, anglais conservé dans le doute', async () => {
+  const { frenchName } = await import('../public/dex.js');
+  const dex = { species: [{ en: 'Exeggutor', fr: 'Noadkoko' }, { en: 'Charizard', fr: 'Dracaufeu' }, { en: 'Garchomp', fr: 'Carchacrok' }, { en: 'Porygon-Z', fr: 'Porygon-Z' }] };
+  const f = (n) => frenchName(dex, n);
+  assert.equal(f('Alolan Exeggutor - 104/103'), 'Noadkoko d’Alola');
+  assert.equal(f('Mega Charizard X ex - 110/080'), 'Méga-Dracaufeu X-ex');
+  assert.equal(f('Charizard VMAX (Secret)'), 'Dracaufeu VMAX');
+  assert.equal(f('Porygon-Z'), 'Porygon-Z');
+  assert.equal(f("Cynthia's Garchomp ex"), null);
+  assert.equal(f('Rare Candy'), null);
+});
