@@ -1,4 +1,5 @@
 import { energyIn, isCs30 } from './cs.js';
+import { quadOf, skewOf, flatten } from './flatten.js';
 import { hashVariants } from './phash.js';
 // Scan de carte : photo → OCR (Tesseract.js, dans le navigateur) → numéro de carte.
 
@@ -274,7 +275,8 @@ const ZONES = [
 
 // Repère la carte sur une photo : on estime la couleur du fond sur les bords de l'image,
 // puis on garde le plus grand bloc de lignes et de colonnes qui s'en distinguent nettement.
-export function detectCard(src) {
+// corners : rend aussi les quatre coins (quad), et accepte une carte plus penchée
+export function detectCard(src, corners = false) {
   const { w, h } = dims(src);
   const W = 240, H = Math.round((h / w) * W);
   const c = document.createElement('canvas');
@@ -314,13 +316,18 @@ export function detectCard(src) {
       if (y < H - 1 && fg[p + W] && !label[p + W]) { label[p + W] = id; stack[sp++] = p + W; }
     }
     const bw = maxX - minX + 1, bh = maxY - minY + 1, ratio = bw / bh;
-    if (ratio < 0.6 || ratio > 0.85 || bw < W * 0.25) continue;
-    if (!best || bw * bh > best.bw * best.bh) best = { x0: minX, y0: minY, bw, bh };
+    if (ratio < 0.6 || ratio > (corners ? 1.1 : 0.85) || bw < W * 0.25) continue;
+    if (!best || bw * bh > best.bw * best.bh) best = { x0: minX, y0: minY, bw, bh, id };
   }
   if (!best) return null;
   const { x0, y0 } = best, cw = best.bw, ch = best.bh;
-  const k = w / W;
-  return { x: x0 * k, y: y0 * k, w: cw * k, h: ch * k };
+  const k = w / W, box = { x: x0 * k, y: y0 * k, w: cw * k, h: ch * k };
+  if (!corners) return box;
+  // contour : premiers et derniers points de la forme sur chaque ligne et chaque colonne
+  const pts = [];
+  for (let y = y0; y < y0 + ch; y++) { let a = -1, b = -1; for (let x = x0; x < x0 + cw; x++) if (label[y * W + x] === best.id) { if (a < 0) a = x; b = x; } if (a >= 0) pts.push([a, y], [b + 1, y]); }
+  for (let x = x0; x < x0 + cw; x++) { let a = -1, b = -1; for (let y = y0; y < y0 + ch; y++) if (label[y * W + x] === best.id) { if (a < 0) a = y; b = y; } if (a >= 0) pts.push([x, a], [x, b + 1]); }
+  return { ...box, quad: quadOf(pts)?.map(([x, y]) => [x * k, y * k]) ?? null };
 }
 
 // Carte dans un étui rigide (toploader) : detectCard cadre l'étui, d'environ 76 × 102 mm, et la carte (63 × 88) repose
@@ -529,6 +536,15 @@ export async function scanCard(file, onProgress) {
     const low = { y0: 0.88, y1: 1.02, x0: 0, x1: 0.6, targetW: 1000, psm: '11' };
     passes.unshift(...[ZONES[0], low, ...ZONES.slice(1, 4)].map(({ psm, ...z }) => ({ crop: { ...z, rect: card }, psm })));
   }
+  // carte penchée ou prise en biais : on la remet à plat et on commence par là
+  let flat = null;
+  const { quad } = detectCard(bmp, true) ?? {};
+  if (quad && skewOf(quad) > 0.03) {
+    flat = flatten(bmp, bmp.width, bmp.height, quad);
+    const low = { y0: 0.88, y1: 1.02, x0: 0, x1: 0.6, targetW: 1000, psm: '11' };
+    passes.unshift(...[ZONES[0], low, ...ZONES.slice(1, 4)].map(({ psm, ...z }) => ({ src: flat.canvas, crop: { ...z, rect: flat.rect }, psm })));
+  }
+  const seen = flat ? { photo: flat.canvas, rect: flat.rect } : { photo: bmp, rect: card ?? undefined };
   // carte gradée : l'étiquette du boîtier, en haut de la photo, donne le nom, le numéro et la note
   let slab = null;
   const label = detectLabel(bmp);
@@ -539,15 +555,23 @@ export async function scanCard(file, onProgress) {
     slab = parseSlab(data.text);
     if (slab) break;
   }
-  for (const { crop, psm } of slab ? passes.slice(0, 4) : passes) {
-    text += `\n${await readZone(worker, prepare(bmp, crop), psm, crop.adaptive)}`;
+  for (const { crop, psm, src = bmp } of slab ? passes.slice(0, 4) : passes) {
+    text += `\n${await readZone(worker, prepare(src, crop), psm, crop.adaptive)}`;
     const found = parseNumbers(text);
+    // énergie trouvée : le sigle de l'extension, blanc sur noir, est tout petit ; on le lit seul, agrandi
+    if (found.energy && !extra && !isCs30(text) && seen.rect) {
+      for (const z of [{ y0: 0.935, y1: 0.985, x0: 0.08, x1: 0.165 }, { y0: 0.94, y1: 0.98, x0: 0.07, x1: 0.24 }]) {
+        await worker.setParameters({ tessedit_pageseg_mode: '7' });
+        const t = (await worker.recognize(prepare(seen.photo, { ...z, rect: seen.rect, targetW: 500 }))).data.text;
+        if (isCs30(t)) { text += `\n${t}`; break; }
+      }
+    }
     // la photo reste jointe : illustration et nom chinois servent si le numéro ne mène à aucune carte
     // énergie de base : pas de numéro à attendre, mais quelques lectures de plus pour le sigle de l'extension
     const energy = found.energy && (isCs30(text) || ++extra > 4);
-    if (found.pokemon.length || found.codes.length || found.promos.length || energy) return { ...found, text, thumb, slab, photo: bmp, rect: card ?? undefined };
+    if (found.pokemon.length || found.codes.length || found.promos.length || energy) return { ...found, text, thumb, slab, ...seen };
   }
-  return { ...parseNumbers(text), text, thumb, photo: bmp, rect: card ?? undefined, live: !!card, slab };
+  return { ...parseNumbers(text), text, thumb, ...seen, live: !!(flat || card), slab };
 }
 
 // Lit une zone ; si rien d'exploitable n'en sort, relit sa ligne de caractères isolée (zones binarisées seulement)

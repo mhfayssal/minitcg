@@ -59,6 +59,12 @@ function next() {
 }
 // Toute image de l'appli : dès que sa vignette est chargée (donc bientôt visible), on regarde si elle suffit
 export function watchImages(root = document) {
+  // image introuvable : un emplacement vide plutôt que l'icône cassée du navigateur
+  root.addEventListener('error', (e) => {
+    const img = e.target;
+    if (img.tagName !== 'IMG' || img.hasAttribute('onerror') || !img.matches('.thumb, .est-img, .thumbs img, .cover-fan img, .cover-thumb img')) return;
+    img.replaceWith(Object.assign(document.createElement(img.matches('.thumb, .est-img') ? 'div' : 'span'), { className: img.className }));
+  }, true);
   root.addEventListener('load', (e) => {
     const img = e.target;
     if (img.tagName !== 'IMG' || !img.clientWidth || img.matches('.blur, .cover-blur')) return;

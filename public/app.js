@@ -1906,9 +1906,10 @@ const csSetForJp = (set) => { const x = csSets().find((s) => s[4] && String(set)
 async function csFromRow(r) {
   await loadIndex(r.key).catch(() => null);
   const alias = catalogOf(idxLoaded[r.key])?.byRef.get(r.refId)?.[6] ?? '';
+  const energy = r.number in ENERGY && r.name.startsWith('Énergie') ? r.number : ''; // énergie de base : son code tient lieu de numéro
   return {
-    name: lastScanNumber in ENERGY && r.name.startsWith('Énergie') ? energyName(lastScanNumber) : await csName(`${r.name} ${alias}`),
-    number: fromScan() ? lastScanNumber : '',
+    name: energy ? energyName(energy) : await csName(`${r.name} ${alias}`),
+    number: energy || (fromScan() ? lastScanNumber : ''),
     img: fromScan() && lastScanThumb ? lastScanThumb : r.img,
     est: estOf(r),
     set: r.csSet || (r.key === 'pokemon-jp' ? csSetForJp(r.set) : ''),
@@ -2223,7 +2224,7 @@ function renderResults(rows, withSource = false) {
       <div class="meta">${r.best ? '<span class="best-tag">La plus ressemblante</span>' : ''}<div class="name">${esc(r.name)}</div>
       <div class="sub">${SOURCES[r.key].sealed
         ? `Scellé · ${esc(r.number)} · ${esc((SEALED_GAME[r.rarity] ?? ['']).join(' ').replace('Pokémon FR', 'Pokémon'))}${r.set && !/^pok[eé]mon /i.test(r.set) ? ` · ${esc(r.set)}` : ''}`
-        : `${withSource ? `${esc(SOURCES[r.key].label)} · ` : ''}${esc(r.set)} · ${esc(r.number)}${r.rarity ? ` · ${esc(r.rarity)}` : ''}`}</div></div>
+        : `${withSource ? `${esc(r.asCs ? 'Chinois simplifié' : SOURCES[r.key].label)} · ` : ''}${esc(r.asCs ? r.csSet : r.set)} · ${esc(r.number)}${r.rarity ? ` · ${esc(r.rarity)}` : ''}`}</div></div>
       <div class="amt">${p ? eur(p) : ''}${have ? '<small class="hint">déjà au classeur</small>' : ''}</div>
     </li>`;
   }).join('');
@@ -2300,22 +2301,27 @@ const sameNumber = (n, total) => (numStr) => {
 };
 
 // Énergie de base : les versions de ce type sans numéro, la plus ressemblante d'abord
+// type illisible : toutes les énergies, la plus ressemblante d'abord
 async function energyRows(res) {
   await loadIndex('pokemon-cs').catch(() => null);
   const idx = await loadIndex('pokemon-jp');
-  let rows = idx.cards.filter((r) => energyOf(r[1]) === res.energy && !/\d/.test(r[3])).map((r) => rowFromIndex('pokemon-jp', r));
-  rows.forEach((r) => { r.name = energyName(res.energy, false) + (r.name.match(/\s*\(.*$/)?.[0] ?? ''); });
-  // « 30th C » : la version en chinois simplifié, dont l'équivalente japonaise est connue
-  if (isCs30(res.text)) {
-    const cs = rows.find((r) => csSetForJp(r.set));
-    if (cs) { cs.asCs = true; cs.csSet = csSetForJp(cs.set); return [cs]; }
-  }
+  let rows = idx.cards.filter((r) => (res.energy ? energyOf(r[1]) === res.energy : energyOf(r[1])) && !/\d/.test(r[3])).map((r) => rowFromIndex('pokemon-jp', r));
+  rows.forEach((r) => { r.name = energyName(energyOf(r.name), false) + (r.name.match(/\s*\(.*$/)?.[0] ?? ''); });
+  // la version en chinois simplifié d'une carte japonaise dont l'extension a son équivalente
+  const asCs = (r) => ({ ...r, asCs: true, csSet: csSetForJp(r.set), best: false });
+  const cs = rows.filter((r) => csSetForJp(r.set));
+  // sigle « 30th C » lu : aucun doute
+  if (isCs30(res.text) && res.energy && cs.length) return [asCs(cs[0])];
   if (res.photo) {
     const gaps = await imageGaps(res.photo, res.rect ?? { x: 0, y: 0, w: res.photo.width, h: res.photo.height }, rows).catch(() => new Map());
     rows.forEach((r) => { r.imgD = gaps.get(`${r.key}:${r.refId}`) ?? 200; });
-    rows.sort((a, b) => a.imgD - b.imgD);
+    const near = (p, q) => p.imgD - q.imgD;
+    rows.sort(near); cs.sort(near);
     if (rows[0]?.imgD <= MAYBE_D) rows[0].best = true;
   }
+  // écrite en chinois (« 能量 », le japonais dit « エネルギー ») : les versions chinoises d'abord
+  if (res.chinese || isCs30(res.text) || csMode() || prefs.asianLang === 'CN') rows = [...cs.map(asCs), ...rows];
+  else if (cs.length) rows.splice(rows.indexOf(cs[0]) + 1, 0, asCs(cs[0]));
   return rows.slice(0, 20);
 }
 
@@ -2590,6 +2596,12 @@ async function handleScanResult(res) {
       try {
         const dex = csMode() ? await loadDex().catch(() => null) : null;
         const t = await readCjkName(res.photo, res.rect, csMode() ? 'chi_sim' : prefs.asianLang === 'CN' ? 'chi_tra' : 'jpn', dex ? (s) => dex.speciesOf(s).length > 0 : undefined);
+        // « 基本…能量 » : une énergie dont le symbole n'est pas un caractère, inutile de chercher ce nom
+        const name = t.replace(/\s/g, ''); // la lecture sépare les caractères
+        if (/基本.{0,3}(能|エネ)/.test(name)) {
+          const e = await energyRows({ ...res, chinese: /能量/.test(name) });
+          if (e.length) { buzz(20); status.textContent = 'Énergie de base : touche celle qui a le même symbole.'; return renderResults(e, true); }
+        }
         rows = findCjkName(t);
         // chinois simplifié : le nom lu donne le Pokémon, puis ses cartes JP / CN pour retrouver l'illustration
         if (csMode()) {
