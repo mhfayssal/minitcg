@@ -25,6 +25,7 @@ PWA de suivi de collection TCG (Pokémon FR/EN/JP/CN, One Piece, Gundam, Dragon 
 - `scripts/sorties-fr.json` : dates françaises officielles Pokémon, **tenues à la main** (aucune source gratuite). À compléter à chaque annonce ; `note` = événement qui n'est pas la sortie.
 - `scripts/coffrets.json` : contenu des coffrets de « Ça vaut le coup ? », **tenu à la main** (boosters par extension, numéros MEP). Le journal du build affiche les promos et produits scellés retrouvés.
 - `scripts/cs-sets.json` : chinois simplifié, **tenu à la main** (source : pages « (ATCG) » de Bulbapedia). `from` = extensions japonaises d'où viennent les cartes, les principales d'abord (la reconnaissance s'y limite, `public/cs.js`) ; `name`/`total`/`date` si TCGdex n'a pas l'extension ; `jp` = extension japonaise aux mêmes numéros. Le journal du build affiche les codes introuvables.
+- Énergies de base : pas de numéro, un code (`FIG`, `MET`…) devant l'illustrateur ; `energyIn` dans `public/cs.js`, tolérant aux erreurs de lecture.
 - Ligne de catalogue : `[id, nom, set, numéro, rareté, prix, alias, image, abrégé, tendance]`.
 
 ## Pistes ouvertes

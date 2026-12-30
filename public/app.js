@@ -1,7 +1,7 @@
 // Classeur — suivi de collection TCG, sans backend. Tout est stocké dans IndexedDB sur l'appareil.
 import { scanCard, thumbnail, rankByImage, LiveScanner, readCjkName, imageHashes, scanPage, inCase } from './scan.js';
 import { buildIndex, mergeIndex, searchIndex, isSure, MAYBE_D, SURE_GAP } from './phash.js';
-import { csSources, csSetsFor, plainName, isOldJp } from './cs.js';
+import { csSources, csSetsFor, plainName, isOldJp, isCs30, ENERGY, energyOf, energyName } from './cs.js';
 import { createSync, publicCard } from './sync.js';
 import * as social from './social.js';
 import { makeDex, GEN_LABELS } from './dex.js';
@@ -1773,6 +1773,8 @@ async function csName(text) {
   return csNameIn(await loadDex().catch(() => null), text);
 }
 function csNameIn(dex, text) {
+  const energy = energyOf(text);
+  if (energy) return energyName(energy);
   const id = dex && speciesOfName(dex, text)[0];
   if (!id) return String(text ?? '').replace(/\s*-\s*\d.*$/, '');
   const sp = dex.byId.get(id);
@@ -1796,7 +1798,7 @@ async function csFromRow(r) {
   await loadIndex(r.key).catch(() => null);
   const alias = catalogOf(idxLoaded[r.key])?.byRef.get(r.refId)?.[6] ?? '';
   return {
-    name: await csName(`${r.name} ${alias}`),
+    name: lastScanNumber in ENERGY && r.name.startsWith('Énergie') ? energyName(lastScanNumber) : await csName(`${r.name} ${alias}`),
     number: fromScan() ? lastScanNumber : '',
     img: fromScan() && lastScanThumb ? lastScanThumb : r.img,
     est: estOf(r),
@@ -2124,7 +2126,7 @@ async function addFromResult(r) {
     if (r.cs === 'blank') return openCsForm({ img: fromScan() ? lastScanThumb : '', number: fromScan() ? lastScanNumber : '' });
     return openCsForm({ name: r.name, set: r.set, number: r.number, img: r.img, refId: r.refId });
   }
-  if (csMode() && SOURCES[r.key]?.game === 'Pokémon' && !SOURCES[r.key].sealed) return openCsForm(await csFromRow(r));
+  if ((csMode() || r.asCs) && SOURCES[r.key]?.game === 'Pokémon' && !SOURCES[r.key].sealed) return openCsForm(await csFromRow(r));
   const src = SOURCES[r.key];
   const card = {
     uid: uid(), source: r.key, refId: r.refId, name: r.name, set: r.set, number: r.number, img: r.img,
@@ -2188,6 +2190,26 @@ const sameNumber = (n, total) => (numStr) => {
   return m && Number(m[1]) === n && Number(m[2]) === total;
 };
 
+// Énergie de base : les versions de ce type sans numéro, la plus ressemblante d'abord
+async function energyRows(res) {
+  await loadIndex('pokemon-cs').catch(() => null);
+  const idx = await loadIndex('pokemon-jp');
+  let rows = idx.cards.filter((r) => energyOf(r[1]) === res.energy && !/\d/.test(r[3])).map((r) => rowFromIndex('pokemon-jp', r));
+  rows.forEach((r) => { r.name = energyName(res.energy, false) + (r.name.match(/\s*\(.*$/)?.[0] ?? ''); });
+  // « 30th C » : la version en chinois simplifié, dont l'équivalente japonaise est connue
+  if (isCs30(res.text)) {
+    const cs = rows.find((r) => csSetForJp(r.set));
+    if (cs) { cs.asCs = true; cs.csSet = csSetForJp(cs.set); return [cs]; }
+  }
+  if (res.photo) {
+    const gaps = await imageGaps(res.photo, res.rect ?? { x: 0, y: 0, w: res.photo.width, h: res.photo.height }, rows).catch(() => new Map());
+    rows.forEach((r) => { r.imgD = gaps.get(`${r.key}:${r.refId}`) ?? 200; });
+    rows.sort((a, b) => a.imgD - b.imgD);
+    if (rows[0]?.imgD <= MAYBE_D) rows[0].best = true;
+  }
+  return rows.slice(0, 20);
+}
+
 // Cartes dont le nom apparaît dans le texte lu (repli quand le numéro est illisible).
 function findByName(text) {
   const t = ` ${norm(text).replace(/[^a-z0-9]+/g, ' ')} `;
@@ -2196,8 +2218,9 @@ function findByName(text) {
     const idx = idxLoaded[key];
     if (!idx || SOURCES[key].sealed) continue;
     for (const r of idx.cards) {
-      const n = norm(String(r[1]).replace(/\s*[-–(\[].*$/, '')).replace(/[^a-z0-9]+/g, ' ').trim();
-      if (n.length >= 4 && t.includes(` ${n} `)) hits.push({ len: n.length, row: rowFromIndex(key, r) });
+      // le trait d'union fait partie du nom (« Poke-lun », « Porygon-Z ») : coupé, « Poke » était trouvé dans « ©2026 Pokémon »
+      const n = norm(String(r[1]).replace(/\s+[-–]\s.*$|\s*[(\[].*$/, '')).replace(/[^a-z0-9]+/g, ' ').trim();
+      if (n.length >= 4 && n !== 'poke' && n !== 'pokemon' && t.includes(` ${n} `)) hits.push({ len: n.length, row: rowFromIndex(key, r) });
     }
   }
   hits.sort((a, b) => b.len - a.len);
@@ -2417,17 +2440,32 @@ async function handleScanResult(res) {
   if (res.slab) return handleSlab(res);
   const preview = $('#scan-preview');
   lastScanThumb = res.thumb;
-  lastScanNumber = res.pokemon?.[0]?.raw ?? res.promos?.[0]?.raw ?? '';
+  lastScanNumber = res.pokemon?.[0]?.raw ?? res.promos?.[0]?.raw ?? res.energy ?? '';
   $('#results')._fromScan = true;
   preview.src = res.thumb;
   preview.classList.remove('hidden');
+  if (res.energy && !res.pokemon.length && !res.codes.length && !res.promos?.length) {
+    const found = await energyRows(res).catch(() => []);
+    if (found.length) {
+      buzz(20);
+      status.textContent = found.length === 1 ? `${found[0].name} reconnue.` : `${found[0].name} reconnue. Touche celle qui a la même illustration.`;
+      renderResults(found, true);
+      return found.length === 1 ? addFromResult(found[0]) : undefined;
+    }
+  }
   let rows = csMode() ? await csByNumber(res) : await candidatesFor(res);
   const read = [...res.pokemon.map((p) => p.raw), ...res.codes, ...(res.promos ?? []).map((p) => p.raw)].join(', ');
   let byName = false;
   if (!rows.length) {
     await Promise.all(Object.keys(SOURCES).filter((k) => !SOURCES[k].sealed).map((k) => loadIndex(k).catch(() => null)));
     if (res.imageRows) res.byImage = 'sure';
-    rows = res.imageRows ?? (csMode() ? [] : findByName(res.text));
+    rows = res.imageRows ?? [];
+    // une illustration reconnue à coup sûr vaut mieux qu'un nom deviné dans un texte mal lu
+    if (!rows.length && res.photo) {
+      const m = await matchImage(res.photo, res.rect ?? (res.live ? { x: 0, y: 0, w: res.photo.width, h: res.photo.height } : undefined)).catch(() => null);
+      if (m?.confident) { rows = m.rows; res.byImage = 'sure'; }
+    }
+    if (!rows.length && !csMode()) rows = findByName(res.text);
     if (!rows.length) rows = findCjkName(res.text);
     // l'illustration : comparée aux empreintes du catalogue (quelques millisecondes)
     if (!rows.length && res.photo) {
