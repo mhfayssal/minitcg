@@ -855,3 +855,4 @@ span.cover-pack { width: auto; height: 172px; max-width: 150px; border-radius: 6
 .op-best-head { display: flex; gap: 14px; align-items: center; } .op-best-head img { width: 84px; border-radius: 6px; flex: none; }
 .op-best-head > div { min-width: 0; display: grid; gap: 3px; } .op-best-head small { color: var(--muted); } .op-best-head b { font-size: 22px; }
 .rar .btn.wide { margin-top: 12px; }
+.sheet-title .alt-name { font-size: 14px; }

@@ -4,10 +4,11 @@ import { buildIndex, mergeIndex, searchIndex, isSure, MAYBE_D, SURE_GAP } from '
 import { csSources, csSetsFor, plainName, isOldJp, isCs30, ENERGY, energyOf, energyName } from './cs.js';
 import { createSync, publicCard } from './sync.js';
 import * as social from './social.js';
-import { makeDex, GEN_LABELS } from './dex.js';
+import { makeDex, GEN_LABELS, frenchName } from './dex.js';
 import { scoreRow } from './importer.js';
 import { createRadar } from './radar.js';
 import { createOpening, setIndex } from './opening.js';
+import { watchImages, bestSrc, biggest } from './images.js';
 import { rarityInfo, secretOf, oneInOf, verdictOf, LEGEND } from './rarity.js';
 import './alerts.js';
 const { ClasseurAlerts } = globalThis;
@@ -267,7 +268,7 @@ function cardEl(c, { holo = false, cls = '' } = {}) {
     return `<div class="tcg sealed-box ${cls}"><div class="box-art"><span class="box-type">${esc(c.number || 'Scellé')}</span><span class="box-name">${esc(c.name)}</span></div></div>`;
   }
   const inner = c.img
-    ? `<img src="${esc(c.img)}" alt="${esc(c.name)}" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg',textContent:this.alt}))">`
+    ? `<img src="${esc(bestSrc(c.img))}" alt="${esc(c.name)}" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg',textContent:this.alt}))">`
     : `<div class="noimg">${esc(c.name)}</div>`;
   return `<div class="tcg ${holo ? 'holo' : ''} ${isGraded(c) ? 'slab' : ''} ${cls}">${inner}${isGraded(c) ? slabLabel(c) : ''}</div>`;
 }
@@ -1107,6 +1108,8 @@ function binderPages(b, slots, per) {
   for (const g of groups) for (let i = 0; i < g.items.length; i += per) pages.push({ gen: g.gen, items: g.items.slice(i, i + per) });
   return pages;
 }
+// images partagées : la plus grande taille, sinon la vignette
+const loadSharp = async (src) => (src && biggest(src) !== src && await loadImg(biggest(src))) || loadImg(src);
 const imgCache = new Map();
 function loadImg(src) {
   if (!src) return Promise.resolve(null);
@@ -1175,7 +1178,7 @@ async function drawBinderImage(b, slots, pageIdx) {
   const px = (W - gridW) / 2 - pad, py = top;
   ctx.fillStyle = '#211e38'; ctx.beginPath(); ctx.roundRect(px, py, gridW + pad * 2, gridH + pad * 2, 28); ctx.fill();
   ctx.strokeStyle = 'rgba(239,234,248,.09)'; ctx.lineWidth = 2; ctx.stroke();
-  const imgs = await Promise.all(page.items.map((s) => loadImg(s.card?.img || (s.species ? sprite(s.species.id) : s.row ? rowFromIndex(b.source, s.row).img : ''))));
+  const imgs = await Promise.all(page.items.map((s) => loadSharp(s.card?.img || (s.species ? sprite(s.species.id) : s.row ? rowFromIndex(b.source, s.row).img : ''))));
   for (let i = 0; i < cols * rowsN; i++) {
     const s = page.items[i];
     const x = px + pad + (i % cols) * (cw + gap), y = py + pad + Math.floor(i / cols) * (ch + gap);
@@ -1504,6 +1507,14 @@ function marketHtml(c, row) {
     <div class="stat-row">${cell(a7, 'moyenne 7 jours')}${cell(a30, 'moyenne 30 jours')}
       <div><span class="${delta == null ? '' : delta >= 0 ? 'up' : 'down'}">${delta == null ? '—' : pct(delta)}</span><small>cote vs 30 jours</small></div></div>`;
 }
+// le numéro est déjà affiché dessous : « Alolan Exeggutor - 104/103 » → « Alolan Exeggutor »
+const shortName = (c) => (c.number ? String(c.name ?? '').replace(` - ${c.number}`, '') : c.name);
+// cartes japonaises et chinoises : le catalogue les nomme en anglais, on affiche le nom français et l'original dessous
+async function fillName(c) {
+  if (!['pokemon-jp', 'pokemon-cn'].includes(c.source)) return;
+  const el = $('#sheet-name'), fr = frenchName(await loadDex().catch(() => null), c.name);
+  if (fr && el?.isConnected && fr !== shortName(c)) { el.textContent = fr; el.insertAdjacentHTML('afterend', `<p class="alt-name">${esc(shortName(c))}</p>`); }
+}
 // ---------- Rareté ----------
 const ASIAN = ['pokemon-jp', 'pokemon-cn', 'pokemon-cs'];
 // Rareté d'une carte du catalogue Pokémon (row : ligne du catalogue src), taux de tirage compris. null si on ne sait pas.
@@ -1551,7 +1562,10 @@ async function fillRarity(c) {
   if (!['pokemon-fr', 'pokemon-en', ...ASIAN].includes(key) || !src) return;
   const el = $('#sheet-rarity');
   try {
-    const row = catalogOf(await loadIndex(src))?.byRef.get(key === 'pokemon-cs' ? c.est.refId : c.refId);
+    const ref = key === 'pokemon-cs' ? c.est.refId : c.refId;
+    // hors connexion, la rareté enregistrée avec la carte suffit
+    const byRef = catalogOf(await loadIndex(src).catch(() => null))?.byRef;
+    const row = byRef?.get(ref) ?? byRef?.get(Number(ref));
     const r = await rarityFor({ key, src, row, rarity: c.rarity, number: c.number, variant: c.variant, value: rawEur(c) });
     if (r && el?.isConnected) { el.innerHTML = rarityHTML(r); el.hidden = false; }
   } catch {}
@@ -1570,7 +1584,7 @@ async function drawPull({ img, name, sub, price, r, total, paid }) {
   ctx.textAlign = 'center';
   ctx.fillStyle = '#efeaf8'; ctx.font = `800 54px ${F}`; ctx.fillText('Ma plus belle carte', W / 2, 100);
   const cw = 470, ch = Math.round(cw * 88 / 63), x = (W - cw) / 2, y = 140;
-  const im = await loadImg(img).catch(() => null);
+  const im = await loadSharp(img).catch(() => null);
   ctx.save(); ctx.beginPath(); ctx.roundRect(x, y, cw, ch, 24); ctx.clip();
   ctx.fillStyle = '#2b2747'; ctx.fillRect(x, y, cw, ch);
   if (im) { const k = Math.max(cw / im.width, ch / im.height); ctx.drawImage(im, x + (cw - im.width * k) / 2, y + (ch - im.height * k) / 2, im.width * k, im.height * k); }
@@ -1640,7 +1654,7 @@ function openSheet(c) {
       <div class="grabber"></div>
       ${cardEl(c, { holo: true, cls: 'big-card' })}
       <div class="sheet-title">
-        <h2>${esc(c.name)}</h2>
+        <h2 id="sheet-name">${esc(shortName(c))}</h2>
         <p>${isSealed(c) ? sealedSub(c) : `${esc(c.set)}${c.number ? ` · n° ${esc(c.number)}` : ''} · ${esc(langLabel(c.lang))} · ${isGraded(c) ? `<b class="grade-chip ${c.grading?.grade === '10' ? 'ten' : ''}">${esc(gradeText(c))}</b>${c.grading?.subs?.length ? ` · ${esc(c.grading.subs.join(' / '))}` : ''}${c.grading?.cert ? ` · certificat ${esc(c.grading.cert)}` : ''}` : esc(c.condition)}${c.qty > 1 ? ` · ${c.qty} exemplaires` : ''}`}</p>
       </div>
       <div class="stat-row">
@@ -1669,6 +1683,7 @@ function openSheet(c) {
   if (svg) drawChart(svg, pts, { w: 340, h: 70, id: 'gmini' });
   fillMarket(c);
   fillRarity(c);
+  fillName(c);
   bindTilt($('#sheet-body .big-card'));
   const sheet = $('#sheet');
   sheet.onclick = async (e) => {
@@ -4498,6 +4513,7 @@ social.setIdentity(() => { const me = myIdentity(); return { name: me.name, phot
 sync.start();
 window.addEventListener('online', () => sync.schedule());
 
+watchImages();
 bindScrub();
 renderInstall();
 $('#install-banner-btn').onclick = installApp;

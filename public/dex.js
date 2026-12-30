@@ -58,3 +58,16 @@ export function makeDex(data) {
 
   return { species, byId, speciesOf, label: (s, lang) => (lang === 'EN' ? s.en : lang === 'JP' ? s.ja || s.en : lang === 'CN' ? s.zht || s.zhs || s.en : lang === 'CNS' ? s.zhs || s.zht || s.en : s.fr) };
 }
+
+// Nom français d'une carte au nom anglais : « Alolan Exeggutor - 104/103 » → « Noadkoko d’Alola ».
+// null dès qu'un mot n'est pas compris (cartes de dresseurs, « Cynthia's… ») : mieux vaut l'anglais qu'un nom faux.
+const FORMS = { alolan: 'd’Alola', galarian: 'de Galar', hisuian: 'de Hisui', paldean: 'de Paldea' };
+export function frenchName(dex, name) {
+  const clean = String(name ?? '').replace(/\s+-\s+\S*\d.*$/, '').replace(/\s*[([].*$/, '').trim();
+  const m = clean.match(/^(?:(mega|alolan|galarian|hisuian|paldean)\s+)?(.+?)(?:\s+([XYZ]))?(?:\s+(ex|EX|GX|VMAX|VSTAR|V))?$/i);
+  if (!m) return null;
+  const sp = dex?.species.find((s) => s.en.toLowerCase() === m[2].toLowerCase());
+  if (!sp?.fr) return null;
+  const form = m[1]?.toLowerCase(), suf = m[4] ? (/^ex$/.test(m[4]) ? '-ex' : ` ${m[4].toUpperCase()}`) : '';
+  return `${form === 'mega' ? 'Méga-' : ''}${sp.fr}${FORMS[form] ? ` ${FORMS[form]}` : ''}${m[3] ? ` ${m[3].toUpperCase()}` : ''}${suf}`;
+}
