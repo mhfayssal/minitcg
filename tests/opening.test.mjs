@@ -333,11 +333,49 @@ test('photo d’une énergie chinoise en « Tous les jeux » : fiche prête, et 
     await pg.evaluate(() => document.querySelector('#dlg').close());
     await scan('M6a FIG lus. YOSHIROTTEN'); // version japonaise : plusieurs possibles, on choisit
     await pg.waitForFunction(() => /Touche celle/.test(document.querySelector('#search-status').textContent));
-    assert.equal(await pg.locator('#results li').count(), 2);
+    assert.equal(await pg.locator('#results li').count(), 3); // les deux japonaises, et la version chinoise
+    assert.match(await pg.innerText('#results'), /Chinois simplifié · 30thC/);
     await scan('©2026 Poke mon/Nintendo/Creatures');
     await pg.waitForFunction(() => /illisible/.test(document.querySelector('#search-status').textContent));
     assert.doesNotMatch(await pg.innerText('#results'), /Poke-lun/);
     assert.deepEqual(pg.errors, []);
     await pg.context().close();
   } finally { DATA['pokemon-jp'] = jp; DATA['pokemon-cs'] = cs; }
+});
+
+test('carte penchée : coins retrouvés et image remise à plat', async () => {
+  const { quadOf, skewOf, mapping } = await import('../public/flatten.js');
+  // contour d'une carte 63 × 88 aux coins arrondis, tournée, avec un peu de bruit
+  const outline = (deg, w = 63, h = 88) => {
+    const t = deg * Math.PI / 180, out = [];
+    for (let i = 0; i <= 200; i++) for (const [x, y] of [[4 + (w - 8) * i / 200, 0], [4 + (w - 8) * i / 200, h], [0, 4 + (h - 8) * i / 200], [w, 4 + (h - 8) * i / 200]]) out.push([100 + x * Math.cos(t) - y * Math.sin(t) + Math.sin(i * 7) * 0.2, 60 + x * Math.sin(t) + y * Math.cos(t) + Math.cos(i * 5) * 0.2]);
+    return out;
+  };
+  for (const deg of [0, 7, -12, 20]) {
+    const q = quadOf(outline(deg)), t = deg * Math.PI / 180;
+    assert.ok(q, `${deg}°`);
+    const want = [100 + 63 * Math.cos(t) - 88 * Math.sin(t), 60 + 63 * Math.sin(t) + 88 * Math.cos(t)];
+    assert.ok(Math.hypot(q[2][0] - want[0], q[2][1] - want[1]) < 1.5, `coin à ${deg}°`);
+  }
+  assert.ok(skewOf(quadOf(outline(0))) < 0.02 && skewOf(quadOf(outline(7))) > 0.08);
+  assert.equal(quadOf(outline(0, 80, 80)), null); // un carré n'est pas une carte
+  const m = mapping([[10, 10], [110, 20], [100, 160], [5, 150]], 63, 88);
+  for (const [X, Y, x, y] of [[0, 0, 10, 10], [63, 0, 110, 20], [63, 88, 100, 160], [0, 88, 5, 150]]) { const p = m(X, Y); assert.ok(Math.hypot(p[0] - x, p[1] - y) < 1e-6); }
+
+  // dans l'appli : même photo, carte tournée de 9°
+  Object.assign(DATA, CS);
+  const pg = await open({ ocr: true });
+  const r = await pg.evaluate(async () => {
+    const S = await import('./scan.js'), F = await import('./flatten.js');
+    const c = document.createElement('canvas'); c.width = 900; c.height = 1300; const x = c.getContext('2d');
+    x.fillStyle = '#101014'; x.fillRect(0, 0, 900, 1300); x.translate(450, 650); x.rotate(9 * Math.PI / 180); x.fillStyle = '#ddd'; x.fillRect(-250, -349, 500, 698); x.drawImage(cam.art(1), -235, -334, 470, 668);
+    const d = S.detectCard(c, true), f = F.flatten(c, 900, 1300, d.quad), P = await import('./phash.js');
+    const gap = (src, rect) => P.searchIndex(P.buildIndex({ p: [['ref', globalThis.refHash]] }), S.imageHashes(src, rect), 1, 128)[0].d;
+    const k = document.createElement('canvas'); k.width = 500; k.height = 698; const kx = k.getContext('2d'); kx.fillStyle = '#ddd'; kx.fillRect(0, 0, 500, 698); kx.drawImage(cam.art(1), 15, 15, 470, 668);
+    const px = kx.getImageData(0, 0, 500, 698).data, g = new Float64Array(500 * 698); for (let j = 0; j < g.length; j++) g[j] = 0.299 * px[j * 4] + 0.587 * px[j * 4 + 1] + 0.114 * px[j * 4 + 2];
+    globalThis.refHash = P.hashRegion(g, 500, 698, 0, 0, 500, 698);
+    return { before: gap(c, S.detectCard(c)), after: gap(f.canvas, f.rect) };
+  });
+  assert.ok(r.after <= 12 && r.after < r.before, JSON.stringify(r));
+  await pg.context().close();
 });

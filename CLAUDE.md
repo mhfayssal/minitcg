@@ -22,6 +22,7 @@ PWA de suivi de collection TCG (Pokémon FR/EN/JP/CN, One Piece, Gundam, Dragon 
 - `public/opening.js` : mode « Ouverture » (booster carte par carte) ; `PackReader` décide quand une carte est reconnue, `PackScanner` (`scan.js`) tient la caméra. L'extension est choisie avant, la comparaison se limite à ses cartes. Brouillon dans IndexedDB (`opening`).
 - `public/rarity.js` : rareté Pokémon (symboles FR/EN, lettres JP/CN) ; les libellés de `RATE_LABEL` doivent rester ceux de `scripts/rentabilite.mjs` (un test le vérifie). Dans le doute, pas de symbole.
 - `public/images.js` : remplace les vignettes par une taille adaptée à l'écran, pour toute image de l'appli (écoute `load`). Une nouvelle source d'images s'ajoute dans `HOSTS`.
+- `public/flatten.js` : remet à plat une carte photographiée de travers (coins, perspective) avant lecture ; utilisé par `scanCard` si l'écart dépasse 3 %.
 - `public/phash.js` : le calcul doit rester identique au bit près (empreintes du catalogue en cache) ; sinon changer `V` dans `scripts/hashes.mjs`.
 - `scripts/build-prices.mjs` : chaque nuit, écrit `public/data/*.json` (non versionné). `covers.mjs`, `rentabilite.mjs`, `sorties.mjs` en dépendent.
 - `scripts/sorties-fr.json` : dates françaises officielles Pokémon, **tenues à la main** (aucune source gratuite). À compléter à chaque annonce ; `note` = événement qui n'est pas la sortie.
