@@ -244,3 +244,26 @@ test('scan en chinois simplifié : le numéro suffit si l’extension suit la nu
     await pg.context().close();
   } finally { DATA['pokemon-jp'] = jp; delete DATA['pokemon-cs']; }
 });
+
+test('fiche : rareté expliquée, chance de tirage et numéro secret', async () => {
+  const set = DATA.ev.sets[0], keep = { ...set };
+  Object.assign(set, { id: 'Extension Alpha', byRarity: [{ label: 'Illustration spéciale', cards: 10, avg: 90, oneIn: 80 }] });
+  try {
+    const pg = await open();
+    await click(pg, '.dock [data-view=binder]'); await click(pg, '#binder-mode [data-m=cards]');
+    const openCard = async (id) => { await pg.evaluate((u) => { document.querySelector('#sheet').close(); document.querySelector(`#binder [data-uid="${u}"]`).click(); }, id); await pg.waitForSelector('#sheet-rarity:not([hidden])'); return pg.innerText('#sheet-rarity'); };
+    const uids = await pg.evaluate(() => [...document.querySelectorAll('#binder [data-uid]')].map((e) => e.dataset.uid));
+    const pick = (f) => own.find((c) => uids.includes(c.uid) && f(c))?.uid;
+    const special = await openCard(pick((c) => c.source === 'pokemon-fr' && c.set === 'Extension Alpha' && /spéciale/.test(c.rarity)));
+    assert.match(special, /Illustration spéciale rare[\s\S]*1 booster sur 80[\s\S]*carte secrète[\s\S]*Rare et chère/);
+    assert.equal(await pg.locator('.rar-grid i').count(), 80);
+    await click(pg, '[data-legend]');
+    assert.equal(await pg.locator('.rar-legend li').count(), 8);
+    assert.deepEqual(await overflow(pg), []);
+    await pg.evaluate(() => document.querySelector('#sheet-rarity').scrollIntoView()); await shot(pg, 'rarete');
+    const plain = await openCard(pick((c) => c.source === 'pokemon-fr' && c.rarity === 'Commune'));
+    assert.match(plain, /Commune/); assert.doesNotMatch(plain, /booster sur/);
+    assert.deepEqual(pg.errors ?? [], []);
+    await pg.context().close();
+  } finally { Object.assign(set, keep); }
+});

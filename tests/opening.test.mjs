@@ -88,11 +88,11 @@ test('chinois simplifié : origine japonaise, extension d’après le total, ré
 const PUB = new URL('../public/', import.meta.url);
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
 const N = 14, NAMES = ['Alba', 'Brume', 'Cobalt', 'Dune'];
-const rows = Array.from({ length: N }, (_, i) => [`me09-${String(i + 1).padStart(3, '0')}`, NAMES[i] ?? `Carte ${i + 1}`, 'Extension Test', `${String(i + 1).padStart(3, '0')}/080`, 'Commune', i === 3 ? { normal: 9.4 } : { normal: 0.1 * (i + 1), reverse: 1 + i }, '', '', '', null]);
+const rows = Array.from({ length: N }, (_, i) => [`me09-${String(i + 1).padStart(3, '0')}`, NAMES[i] ?? `Carte ${i + 1}`, 'Extension Test', `${String(i + 1).padStart(3, '0')}/080`, i === 3 ? 'Special illustration rare' : 'Commune', i === 3 ? { normal: 9.4 } : { normal: 0.1 * (i + 1), reverse: 1 + i }, '', '', '', null]);
 const DATA = {
   meta: { updated: new Date().toISOString(), usdToEur: 0.9, games: {} },
   'pokemon-fr': { currency: 'EUR', cards: rows },
-  ev: { sets: [{ id: 'me09', name: 'Extension Test', formats: { booster: { price: 4.98, packs: 1, perPack: 4.98 } } }] },
+  ev: { sets: [{ id: 'me09', name: 'Extension Test', byRarity: [{ label: 'Illustration spéciale', cards: 5, avg: 9, oneIn: 70 }], formats: { booster: { price: 4.98, packs: 1, perPack: 4.98 } } }] },
 };
 let server, browser, base;
 before(async () => {
@@ -192,6 +192,13 @@ test('ouverture : cartes comptées une fois, +1, annuler, correction de version,
   await pg.click('#op-end');
   assert.match(await pg.innerText('.op-recap'), /Bilan du booster[\s\S]*4 cartes, dont 3 nouvelles/);
   assert.equal(await pg.evaluate(() => cam.live.getTracks().every((t) => t.readyState === 'ended')), true, 'caméra éteinte');
+  await pg.waitForSelector('#op-best:not([hidden])');
+  assert.match(await pg.innerText('#op-best'), /plus belle carte[\s\S]*Dune[\s\S]*Illustration spéciale rare[\s\S]*1 booster sur 70[\s\S]*Commune/);
+  assert.deepEqual(await pg.evaluate(() => [...document.querySelectorAll('.op-recap *')].filter((e) => { const b = e.getBoundingClientRect(); return b.width && (b.right > innerWidth + 1 || b.left < -1); }).map((e) => `${e.tagName}.${e.className} ${Math.round(e.getBoundingClientRect().right)}`).slice(0, 8)), []);
+  if (process.env.SHOTS) await pg.screenshot({ path: `${process.env.SHOTS}/bilan.png` });
+  const [dl] = await Promise.all([pg.waitForEvent('download'), pg.click('[data-op=share]')]);
+  assert.equal(dl.suggestedFilename(), 'mon-tirage.png');
+  if (process.env.SHOTS) await dl.saveAs(`${process.env.SHOTS}/tirage.png`);
   await pg.click('.op-recap [data-i="1"]');
   await pg.click('.op-recap [data-v=reverse]');
   await pg.evaluate(() => { const b = document.querySelector('[data-op=add]'); b.click(); b.click(); }); // double appui
