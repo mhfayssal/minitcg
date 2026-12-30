@@ -837,3 +837,21 @@ span.cover-pack { width: auto; height: 172px; max-width: 150px; border-radius: 6
 .rows li.op-edit { display: block; cursor: default; }
 .op-qty { display: flex; align-items: center; gap: 12px; } .op-qty .btn { min-width: 44px; min-height: 44px; } .op-qty .danger { margin-left: auto; }
 .op-setup .sheet-actions, .op-recap .sheet-actions { margin-top: 14px; }
+.op-recap .sheet-actions .btn, .op-setup .sheet-actions .btn { min-width: 0; padding-left: 8px; padding-right: 8px; white-space: normal; line-height: 1.2; }
+
+/* ---------- Rareté ---------- */
+.rar { background: var(--sleeve); border: 1px solid var(--line); border-radius: 16px; padding: 14px; margin: 12px 0; text-align: left; }
+.rar p { margin: 8px 0 0; color: var(--muted); } .rar .rar-verdict { color: var(--paper); }
+.rar-head { display: flex; align-items: center; gap: 10px; }
+.rar-sym { flex: none; display: inline-grid; place-items: center; min-width: 38px; height: 30px; padding: 0 7px; border-radius: 8px; background: #f1eefb; color: #17152a; font: 700 16px/1 system-ui, sans-serif; letter-spacing: 1px; }
+.rar-sym.gold { color: #a87400; } .rar-sym.silver { color: #82879a; }
+.rar-odds { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); } .rar-odds strong, .rar-odds small { display: block; } .rar-odds small { color: var(--muted); }
+.rar-grid { display: grid; grid-template-columns: repeat(20, 1fr); gap: 3px; margin-top: 10px; }
+.rar-grid i { aspect-ratio: 2/3; max-width: 14px; border-radius: 2px; background: #3d3860; } .rar-grid i.on { background: #ffe6a3; }
+.rar .linkish { min-height: 44px; padding: 0; margin-top: 4px; }
+.rar-legend p { margin: 0 0 4px; } .rar-legend ul, .op-rar { list-style: none; margin: 0; padding: 0; }
+.rar-legend li, .op-rar li { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); } .rar-legend li span:not(.rar-sym), .op-rar li span:not(.rar-sym) { flex: 1; }
+.op-rar { margin-top: 12px; }
+.op-best-head { display: flex; gap: 14px; align-items: center; } .op-best-head img { width: 84px; border-radius: 6px; flex: none; }
+.op-best-head > div { min-width: 0; display: grid; gap: 3px; } .op-best-head small { color: var(--muted); } .op-best-head b { font-size: 22px; }
+.rar .btn.wide { margin-top: 12px; }

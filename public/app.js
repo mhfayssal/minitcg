@@ -8,6 +8,7 @@ import { makeDex, GEN_LABELS } from './dex.js';
 import { scoreRow } from './importer.js';
 import { createRadar } from './radar.js';
 import { createOpening, setIndex } from './opening.js';
+import { rarityInfo, secretOf, oneInOf, verdictOf, LEGEND } from './rarity.js';
 import './alerts.js';
 const { ClasseurAlerts } = globalThis;
 const { computeAlerts, alertText, localDay } = ClasseurAlerts;
@@ -1503,6 +1504,96 @@ function marketHtml(c, row) {
     <div class="stat-row">${cell(a7, 'moyenne 7 jours')}${cell(a30, 'moyenne 30 jours')}
       <div><span class="${delta == null ? '' : delta >= 0 ? 'up' : 'down'}">${delta == null ? '—' : pct(delta)}</span><small>cote vs 30 jours</small></div></div>`;
 }
+// ---------- Rareté ----------
+const ASIAN = ['pokemon-jp', 'pokemon-cn', 'pokemon-cs'];
+// Rareté d'une carte du catalogue Pokémon (row : ligne du catalogue src), taux de tirage compris. null si on ne sait pas.
+async function rarityFor({ key, src = key, row, rarity, number, variant, value }) {
+  const asia = ASIAN.includes(key), id = String(row?.[0] ?? '');
+  // énergies de base : classées « Futuristic Rare » dans l'extension des 30 ans, alors qu'elles sont courantes
+  if (/^basic .* energy|^[ée]nergie .* de base/i.test(row?.[1] ?? '')) return null;
+  const info = rarityInfo({
+    rarity: row?.[4] || rarity, asia, modern: /^(sv|me|30th)/.test(id),
+    reverse: /reverse/i.test(variant ?? '') || /\((mirror|.*ball pattern)/i.test(row?.[1] ?? ''),
+  });
+  if (!info) return null;
+  let set = null;
+  // les boosters chinois n'ont pas la même composition que les japonais : pas de taux pour eux
+  if (['pokemon-fr', 'pokemon-en', 'pokemon-jp'].includes(key) && row) {
+    const ev = await loadEv().catch(() => null);
+    set = ev?.sets?.find((s) => (asia ? s.game === 'pokemon-jp' && s.name === row[2] : (s.game ?? 'pokemon') === 'pokemon' && id.startsWith(`${s.id}-`))) ?? null;
+  }
+  const secret = secretOf(number);
+  return {
+    ...info, oneIn: oneInOf(set, info.key, asia), rough: !!set?.rough, est: key === 'pokemon-cs' || src !== key,
+    secret: secret && `Numéro ${secret[0]} sur ${secret[1]} : carte secrète, en plus de la liste officielle.`,
+    verdict: verdictOf(info.tier, value, set?.formats?.booster?.price),
+  };
+}
+const symHTML = (sym, color) => (sym ? `<span class="rar-sym ${color}" aria-hidden="true">${sym}</span>` : '');
+// un booster allumé parmi tous ceux qu'il faut ouvrir en moyenne ; illisible au-delà de 200
+const packGrid = (n) => (n > 200 ? '' : `<div class="rar-grid" aria-hidden="true">${Array.from({ length: n }, (_, i) => `<i${i === Math.floor(n * 0.62) ? ' class="on"' : ''}></i>`).join('')}</div>`);
+const oddsHTML = (r) => (r?.oneIn ? `<div class="rar-odds"><strong>Environ 1 booster sur ${r.oneIn}</strong><small>pour tirer une carte de cette rareté${r.rough ? ' (estimation grossière)' : ' (estimation)'}</small>${packGrid(r.oneIn)}</div>` : '');
+const rarityHTML = (r) => `<div class="rar-head">${symHTML(r.sym, r.color)}<strong>${esc(r.label)}</strong></div>
+  <p>${esc(r.text)}${r.est ? ' D’après la version japonaise.' : ''}</p>
+  ${oddsHTML(r)}
+  ${r.secret ? `<p>${esc(r.secret)}</p>` : ''}
+  ${r.verdict ? `<p class="rar-verdict">${esc(r.verdict)}</p>` : ''}
+  <button type="button" class="linkish" data-legend="1" aria-expanded="false">Tous les symboles</button><div class="rar-legend" hidden></div>`;
+function toggleLegend(btn) {
+  const box = btn.nextElementSibling;
+  box.hidden = !box.hidden;
+  btn.setAttribute('aria-expanded', String(!box.hidden));
+  btn.textContent = box.hidden ? 'Tous les symboles' : 'Masquer les symboles';
+  box.innerHTML = `<p>Français et anglais depuis 2023, puis japonais et chinois :</p><ul>${LEGEND.map((l) => `<li>${symHTML(l.sym, l.color)}<span>${esc(l.label)}</span><b>${l.asia}</b></li>`).join('')}</ul>`;
+}
+async function fillRarity(c) {
+  const key = c.source, src = key === 'pokemon-cs' ? c.est?.key : key;
+  if (!['pokemon-fr', 'pokemon-en', ...ASIAN].includes(key) || !src) return;
+  const el = $('#sheet-rarity');
+  try {
+    const row = catalogOf(await loadIndex(src))?.byRef.get(key === 'pokemon-cs' ? c.est.refId : c.refId);
+    const r = await rarityFor({ key, src, row, rarity: c.rarity, number: c.number, variant: c.variant, value: rawEur(c) });
+    if (r && el?.isConnected) { el.innerHTML = rarityHTML(r); el.hidden = false; }
+  } catch {}
+}
+
+// Image à partager après une ouverture : la plus belle carte, sa rareté, sa chance de sortir
+async function drawPull({ img, name, sub, price, r, total, paid }) {
+  const W = 1080, H = 1350, F = '"Bricolage Grotesque", system-ui, sans-serif';
+  await Promise.all(['800 60px', '600 32px', '500 28px'].map((f) => document.fonts?.load(`${f} "Bricolage Grotesque"`).catch(() => {})));
+  const can = document.createElement('canvas'); can.width = W; can.height = H;
+  const ctx = can.getContext('2d');
+  ctx.fillStyle = '#17152a'; ctx.fillRect(0, 0, W, H);
+  const glow = ctx.createRadialGradient(W / 2, 480, 40, W / 2, 480, 760);
+  glow.addColorStop(0, '#3a3370'); glow.addColorStop(1, 'rgba(23,21,42,0)');
+  ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#efeaf8'; ctx.font = `800 54px ${F}`; ctx.fillText('Ma plus belle carte', W / 2, 100);
+  const cw = 470, ch = Math.round(cw * 88 / 63), x = (W - cw) / 2, y = 140;
+  const im = await loadImg(img).catch(() => null);
+  ctx.save(); ctx.beginPath(); ctx.roundRect(x, y, cw, ch, 24); ctx.clip();
+  ctx.fillStyle = '#2b2747'; ctx.fillRect(x, y, cw, ch);
+  if (im) { const k = Math.max(cw / im.width, ch / im.height); ctx.drawImage(im, x + (cw - im.width * k) / 2, y + (ch - im.height * k) / 2, im.width * k, im.height * k); }
+  else {
+    // image refusée par le site qui l'héberge : un fond aux couleurs de l'appli plutôt qu'un cadre vide
+    const g = ctx.createLinearGradient(x, y, x + cw, y + ch);
+    [[0, '#8ee8dc'], [0.4, '#b9a2ff'], [0.68, '#ffbfdc'], [1, '#ffe6a3']].forEach(([o, c]) => g.addColorStop(o, c));
+    ctx.fillStyle = g; ctx.fillRect(x, y, cw, ch);
+    ctx.fillStyle = '#17152a'; ctx.font = `800 120px ${F}`; ctx.fillText(r?.sym || '★', W / 2, y + ch / 2 + 40);
+  }
+  ctx.restore();
+  const line = (text, yy, font, color) => { ctx.fillStyle = color; let size = font; do { ctx.font = `800 ${size}px ${F}`; size -= 2; } while (ctx.measureText(text).width > W - 120 && size > 22); ctx.fillText(text, W / 2, yy); };
+  line(name, 870, 52, '#efeaf8');
+  ctx.fillStyle = '#9d97b8'; ctx.font = `500 28px ${F}`; ctx.fillText(sub.length > 60 ? `${sub.slice(0, 58)}…` : sub, W / 2, 914);
+  line(price, 1010, 84, '#ffe6a3');
+  if (r) line(`${r.sym ? `${r.sym}  ` : ''}${r.label}`, 1080, 40, '#efeaf8');
+  if (r?.oneIn) line(`Environ 1 booster sur ${r.oneIn}`, 1140, 40, '#8ee8dc');
+  ctx.fillStyle = '#9d97b8'; ctx.font = `600 30px ${F}`;
+  ctx.fillText(`Booster : ${eur(total)}${paid ? ` tirés pour ${eur(paid)}` : ' tirés'}`, W / 2, 1220);
+  ctx.font = `500 26px ${F}`; ctx.fillText('Fait avec Classeur · mhfayssal.github.io/minitcg', W / 2, H - 50);
+  return new Promise((res) => can.toBlob(res, 'image/png'));
+}
+
 async function fillMarket(c) {
   if (!['pokemon-fr', 'pokemon-en', 'sealed'].includes(c.source)) return;
   try {
@@ -1561,6 +1652,7 @@ function openSheet(c) {
           ? `<div><span>${pts.length >= 2 ? pct(((pts.at(-1).v - pts[0].v) / pts[0].v) * 100) : '—'}</span><small>depuis l'ajout</small></div>`
           : `<div><span class="${gain == null ? '' : gain >= 0 ? 'up' : 'down'}">${gain == null ? '—' : eur(gain, true)}</span><small>plus-value</small></div>`}
       </div>
+      <div class="rar" id="sheet-rarity" hidden></div>
       ${gradedNote(c)}
       ${!wish ? `<div class="tag-row" id="sheet-tags">${tagChips(c)}</div>` : ''}
       ${pts.length >= 2 ? '<svg class="mini-chart" viewBox="0 0 340 70" preserveAspectRatio="none"></svg>' : ''}
@@ -1576,11 +1668,13 @@ function openSheet(c) {
   const svg = $('#sheet-body .mini-chart');
   if (svg) drawChart(svg, pts, { w: 340, h: 70, id: 'gmini' });
   fillMarket(c);
+  fillRarity(c);
   bindTilt($('#sheet-body .big-card'));
   const sheet = $('#sheet');
   sheet.onclick = async (e) => {
     if (e.target === sheet) return sheet.close();
     const act = e.target.closest('[data-act]')?.dataset.act;
+    if (e.target.closest('[data-legend]')) return toggleLegend(e.target.closest('[data-legend]'));
     const tg = e.target.closest('[data-tag]');
     if (tg) { setTag(c, tg.dataset.tag, !hasTag(c, tg.dataset.tag)); buzz(); await persist(); $('#sheet-tags').innerHTML = tagChips(c); renderBinder(); return; }
     if (e.target.closest('[data-newtag]')) {
@@ -4346,6 +4440,8 @@ const opening = createOpening({
   $, esc, eur, toast, buzz, prefs, savePrefs, norm, SOURCES, load, save, loadIndex, catalogOf, rowEur, loadEv, sameNumber,
   loadHashes: loadJpHashes, loadDex, csNameIn, csSources, isOldJp, plainName,
   csSets: async () => { await loadIndex('pokemon-cs'); return csSets(); }, csSetLabel,
+  rarityFor, oddsHTML, symHTML,
+  sharePull: async (d) => deliverFile(await drawPull(d), 'mon-tirage.png'),
   imgOf: (key, r) => rowFromIndex(key, r).img,
   variantLabel: (v) => VARIANT_LABEL[String(v).toLowerCase().replace(/[^a-z]/g, '')] ?? v,
   ownedRefs: (key) => new Set(owned().filter((c) => c.source === key).map((c) => String(key === 'pokemon-cs' ? c.est?.refId : c.refId))),

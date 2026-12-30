@@ -347,6 +347,26 @@ export function createOpening(x) {
   document.addEventListener('visibilitychange', () => { if (!cam) return; if (document.visibilityState === 'visible') { cam.resume().catch(() => {}); lockScreen(); } });
 
   // ----- Après : le bilan -----
+  // la plus belle carte et les raretés du booster ; calculé à part, le bilan s'affiche sans attendre
+  const rarityOf = (i) => { const r = rowOf(i.ref); return x.rarityFor({ key: ses.key, src: src(), row: r, number: ses.key === 'pokemon-cs' ? i.number : r[3], variant: i.variant, value: i.eur }); };
+  let pull = null;
+  async function fillBest() {
+    const s = ses, best = s.items.reduce((a, i) => (!a || i.eur > a.eur ? i : a), null);
+    pull = null;
+    if (!best?.eur || SOURCES[s.key].game !== 'Pokémon') { if ($('#op-best')) { $('#op-best').hidden = true; $('#op-best').innerHTML = ''; } return; }
+    const all = await Promise.all(s.items.map((i) => rarityOf(i).catch(() => null)));
+    const box = $('#op-best');
+    if (ses !== s || !box) return;
+    const r = all[s.items.indexOf(best)], row = rowOf(best.ref), img = x.imgOf(src(), row);
+    const groups = new Map();
+    s.items.forEach((i, k) => { const q = all[k]; if (!q) return; const g = groups.get(q.key) ?? { ...q, n: 0 }; g.n += i.qty; groups.set(q.key, g); });
+    pull = { img: String(img).replace(/\/low\.webp$/, '/high.webp'), name: nameOf(row), sub: s.set, price: eur(best.eur), r, total: packTotal(s.items), paid: s.price };
+    box.innerHTML = `<div class="op-best-head">${img ? `<img src="${esc(img)}" alt="">` : ''}<div><small>Ta plus belle carte</small><strong>${esc(nameOf(row))}</strong><b>${eur(best.eur)}</b>${r ? `<span class="rar-head">${x.symHTML(r.sym, r.color)}<span>${esc(r.label)}</span></span>` : ''}</div></div>
+      ${x.oddsHTML(r)}
+      ${groups.size > 1 ? `<ul class="op-rar">${[...groups.values()].sort((a, b) => b.tier - a.tier || b.n - a.n).map((g) => `<li>${x.symHTML(g.sym, g.color)}<span>${esc(g.label.split(',')[0])}</span><b>${g.n}</b></li>`).join('')}</ul>` : ''}
+      <button type="button" class="btn ghost wide" data-op="share">Partager ce tirage</button>`;
+    box.hidden = false;
+  }
   let openItem = null;
   function openRecap() { openItem = null; renderRecap(); if (!$('#sheet').open) $('#sheet').showModal(); }
   function renderRecap() {
@@ -354,11 +374,12 @@ export function createOpening(x) {
     const best = ses.items.reduce((a, i) => (!a || i.eur > a.eur ? i : a), null);
     const fresh = ses.items.filter((i) => !have.has(i.ref)).length, check = ses.items.filter((i) => !i.sure).length;
     const d = ses.price ? total - ses.price : null;
-    const keep = $('#sheet').scrollTop;
+    const keep = $('#sheet').scrollTop, bestHTML = $('#op-best')?.innerHTML ?? ''; // gardé le temps du recalcul, pour ne pas sauter
     $('#sheet-body').innerHTML = `<div class="sheet-inner op-recap"><div class="grabber"></div>
       <h2>Bilan du booster</h2>
       <p class="op-sum"><b>${eur(total)}</b>${d == null ? '' : `<span class="${d >= 0 ? 'up' : 'down'}">${eur(d, true)} pour un booster à ${eur(ses.price)}</span>`}</p>
-      <p class="hint">${plural(count(), 'carte')}, ${fresh ? `dont ${plural(fresh, 'nouvelle')} pour toi` : 'aucune nouvelle pour toi'}${best?.eur ? `. La meilleure : ${esc(nameOf(rowOf(best.ref)))}, ${eur(best.eur)}` : ''}.</p>
+      <p class="hint">${plural(count(), 'carte')}, ${fresh ? `dont ${plural(fresh, 'nouvelle')} pour toi` : 'aucune nouvelle pour toi'}${best?.eur && SOURCES[ses.key].game !== 'Pokémon' ? `. La meilleure : ${esc(nameOf(rowOf(best.ref)))}, ${eur(best.eur)}` : ''}.</p>
+      <div class="rar" id="op-best" ${bestHTML ? '' : 'hidden'}>${bestHTML}</div>
       <p class="hint">Touche une carte pour corriger la version (normale, reverse…).${check ? ` <b>${check} à vérifier.</b>` : ''}</p>
       <ul class="rows">${ses.items.map((i, k) => {
         const r = rowOf(i.ref), img = x.imgOf(src(), r);
@@ -372,6 +393,7 @@ export function createOpening(x) {
     </div>`;
     $('#sheet').scrollTop = keep;
     $('#sheet').onclick = onRecap;
+    fillBest().then(() => { $('#sheet').scrollTop = keep; }).catch(() => {});
     if ($('#op-no')) $('#op-no').oninput = (e) => { ses.items[openItem].number = e.target.value.trim(); store(); };
   }
   function editHTML(i) {
@@ -397,6 +419,12 @@ export function createOpening(x) {
     const li = e.target.closest('[data-i]');
     if (li) { const k = Number(li.dataset.i); openItem = openItem === k ? null : k; return renderRecap(); }
     const op = e.target.closest('[data-op]')?.dataset.op;
+    if (op === 'share') {
+      if (!pull) return;
+      busy = true;
+      try { await x.sharePull(pull); } catch { toast('Image impossible à créer'); } finally { busy = false; }
+      return;
+    }
     if (op === 'more') return startCamera();
     if (op === 'drop') {
       if (count() && !confirm('Jeter ces cartes ? Elles ne seront pas ajoutées au classeur.')) return;
