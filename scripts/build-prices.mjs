@@ -620,6 +620,7 @@ async function main() {
     }
     cs.sets.sort((p, q) => q[3].localeCompare(p[3]));
     const jpNames = [...new Set([...jpByProduct.values()].map((r) => r[2]))];
+    { const en = [...jpByProduct.values()].filter((r) => /\b(grass|fire|water|lightning|psychic|fighting|darkness|metal) energy/i.test(r[1])); console.log(`  énergies de base japonaises : ${en.length}, ${en.filter((r) => /^(m|sv)/i.test(r[2])).slice(0, 90).map((r) => [r[0], r[1], r[2].split(':')[0], r[3], r[4], Object.values(r[5] ?? {})[0]].join('/')).join(' | ')}`); }
     for (const x of cs.sets) {
       const names = new Set(csSources(x, jpNames));
       const absent = (x[5] ?? []).filter((c) => !csSources([x[0], '', 0, '', '', [c]], jpNames).length);
