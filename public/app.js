@@ -1,12 +1,13 @@
 // Classeur — suivi de collection TCG, sans backend. Tout est stocké dans IndexedDB sur l'appareil.
 import { scanCard, thumbnail, rankByImage, LiveScanner, readCjkName, imageHashes, scanPage, inCase } from './scan.js';
-import { buildIndex, searchIndex, isSure, MAYBE_D } from './phash.js';
+import { buildIndex, mergeIndex, searchIndex, isSure, MAYBE_D, SURE_GAP } from './phash.js';
+import { csSources, csSetsFor, plainName, isOldJp } from './cs.js';
 import { createSync, publicCard } from './sync.js';
 import * as social from './social.js';
 import { makeDex, GEN_LABELS } from './dex.js';
 import { scoreRow } from './importer.js';
 import { createRadar } from './radar.js';
-import { createOpening } from './opening.js';
+import { createOpening, setIndex } from './opening.js';
 import './alerts.js';
 const { ClasseurAlerts } = globalThis;
 const { computeAlerts, alertText, localDay } = ClasseurAlerts;
@@ -1751,7 +1752,7 @@ function openSaleForm(card) {
 // Pas de liste de cartes gratuite : on choisit l'extension, et la cote vient d'une carte équivalente
 // (même illustration) en japonais ou en chinois traditionnel, affichée comme une estimation.
 const csMode = () => prefs.source === 'pokemon-cs';
-const csSets = () => idxLoaded['pokemon-cs']?.sets ?? [];
+const csSets = () => (idxLoaded['pokemon-cs']?.sets ?? []).filter((x) => !x[3] || x[3] <= today()); // pas celles à venir
 const csSetLabel = (x) => `${x[0]} ${x[1]}`;
 const csSetOf = (label) => csSets().find((x) => label === csSetLabel(x) || label === x[0] || String(label).startsWith(`${x[0]} `));
 const SUFFIX = /\b(ex|EX|GX|V|VMAX|VSTAR|BREAK)\b/;
@@ -1769,7 +1770,9 @@ function estPrice(est) {
 }
 // nom affiché : nom français + nom chinois simplifié (« Dracaufeu ex · 喷火龙 »)
 async function csName(text) {
-  const dex = await loadDex().catch(() => null);
+  return csNameIn(await loadDex().catch(() => null), text);
+}
+function csNameIn(dex, text) {
   const id = dex && speciesOfName(dex, text)[0];
   if (!id) return String(text ?? '').replace(/\s*-\s*\d.*$/, '');
   const sp = dex.byId.get(id);
@@ -1797,7 +1800,7 @@ async function csFromRow(r) {
     number: fromScan() ? lastScanNumber : '',
     img: fromScan() && lastScanThumb ? lastScanThumb : r.img,
     est: estOf(r),
-    set: r.key === 'pokemon-jp' ? csSetForJp(r.set) : '',
+    set: r.csSet || (r.key === 'pokemon-jp' ? csSetForJp(r.set) : ''),
   };
 }
 // les cartes JP et CN (traditionnel) d'une espèce, pour trouver la même illustration
@@ -2238,6 +2241,10 @@ function findCjkName(text) {
 // ---------- Reconnaissance par l'illustration ----------
 let hashIndexP = null;
 const loadHashIndex = () => (hashIndexP ??= fetch('data/hashes.json').then((r) => r.json()).then((d) => buildIndex(d.sources)).catch(() => { hashIndexP = null; return null; }));
+// anciennes extensions japonaises (Soleil et Lune, Épée et Bouclier) : utiles au chinois simplifié seulement
+let oldHashP = null;
+const loadOldHashes = () => (oldHashP ??= fetch('data/hashes-jp-old.json').then((r) => r.json()).then((d) => buildIndex(d.sources)).catch(() => { oldHashP = null; return null; }));
+const loadJpHashes = async (old) => mergeIndex(await loadHashIndex(), old ? await loadOldHashes() : null);
 // la carte telle que repérée, et la carte au fond d'un toploader
 const photoHashes = (src, rect) => [...imageHashes(src, rect), ...(rect ? imageHashes(src, inCase(rect)) : [])];
 // Écart entre la photo et l'illustration de quelques cartes précises (255 : pas d'empreinte connue)
@@ -2253,8 +2260,14 @@ async function imageGaps(src, rect, rows) {
 // Chinois simplifié : le numéro ne vaut que si l'extension suit la numérotation japonaise (30thC = M6a), ou si
 // l'illustration le confirme. Les autres cartes au même numéro sont gardées de côté, en dernier recours.
 async function csByNumber(res) {
-  if (!res.pokemon.length) return [];
   await loadIndex('pokemon-cs').catch(() => null);
+  if (!res.pokemon.length) return [];
+  // le total imprimé (« /208 ») donne l'extension : on compare l'illustration à ses seules cartes d'origine
+  const sameNo = res.pokemon.some((p) => csSets().some((x) => x[4] && x[2] === p.total));
+  if (res.photo && !sameNo) {
+    const m = await csMatch(res.photo, res.rect ?? { x: 0, y: 0, w: res.photo.width, h: res.photo.height }, res.pokemon.map((p) => p.total)).catch(() => null);
+    if (m?.rows.length) return m.confident ? m.rows.slice(0, 1) : m.rows;
+  }
   const all = [];
   for (const { n, total } of res.pokemon) for (const k of ['pokemon-jp', 'pokemon-cn']) all.push(...await findInIndex(k, sameNumber(n, total)).catch(() => []));
   if (!all.length) return [];
@@ -2267,8 +2280,44 @@ async function csByNumber(res) {
   res.csMaybe = all;
   return [];
 }
+// Chinois simplifié : la carte japonaise de même illustration, parmi celles des extensions possibles.
+// La même illustration rééditée ailleurs n'est pas une hésitation : c'est le même Pokémon, on garde la première.
+async function csMatch(src, rect, totals = []) {
+  const none = { rows: [], confident: false };
+  const [idx] = await Promise.all([loadIndex('pokemon-jp'), loadIndex('pokemon-cs')]);
+  const { bySet, byRef } = catalogOf(idx);
+  const names = [...bySet.keys()];
+  const hashes = photoHashes(src, rect);
+  const look = async (sets) => {
+    const from = new Set(sets.flatMap((x) => csSources(x, names)));
+    const cards = [...from].flatMap((n) => bySet.get(n));
+    if (!cards.length) return none;
+    const index = await loadJpHashes([...from].some(isOldJp));
+    const found = searchIndex(setIndex(index, 'pokemon-jp', cards), hashes, 12).filter((f) => f.d <= MAYBE_D);
+    if (!found.length) return none;
+    const rowOf = new Map(cards.map((r) => [String(r[0]), r]));
+    const near = found.filter((f) => f.d < found[0].d + SURE_GAP);
+    const same = near.every((f) => plainName(rowOf.get(f.id)[1]) === plainName(rowOf.get(found[0].id)[1]));
+    const seen = new Set();
+    const rows = found.map((f) => ({ ...rowFromIndex('pokemon-jp', rowOf.get(f.id)), imgD: f.d })).filter((r) => { const k = plainName(r.name); if (same && seen.has(k)) return false; seen.add(k); return true; });
+    for (const r of rows) {
+      const fit = csSetsFor(sets, r.set, 0).map(csSetLabel);
+      r.csSet = fit.includes(prefs.lastCsSet) ? prefs.lastCsSet : fit[0] ?? '';
+    }
+    const confident = same && isSure([found[0]]);
+    rows[0].best = confident;
+    return { rows, confident, d: found[0].d, id: `pokemon-jp:${byRef.has(found[0].id) ? found[0].id : Number(found[0].id)}` };
+  };
+  const fit = totals.length ? csSets().filter((x) => totals.includes(x[2])) : [];
+  const a = fit.length ? await look(fit) : none;
+  return a.rows.length ? a : look(csSets());
+}
 // Cartes dont l'illustration ressemble le plus à la photo. « sûre » : très proche et nettement devant la suivante.
 async function matchImage(src, rect) {
+  if (csMode()) {
+    const m = await csMatch(src, rect ?? { x: 0, y: 0, w: src.width, h: src.height }).catch(() => null);
+    if (m?.rows.length) return m;
+  }
   const index = await loadHashIndex();
   if (!index) return { rows: [], confident: false };
   const found = searchIndex(index, photoHashes(src, rect), 8).filter((f) => f.d <= MAYBE_D);
@@ -2408,7 +2457,7 @@ async function handleScanResult(res) {
   }
   rows = await rankCandidates(rows, res);
   buzz(rows.length ? 20 : [10, 60, 10]);
-  if (rows.length === 1 && !byName) { status.textContent = `Numéro ${read} lu.`; renderResults(rows, true); return addFromResult(rows[0]); }
+  if (rows.length === 1 && !byName) { status.textContent = read ? `Numéro ${read} lu.` : `Carte reconnue à son illustration : ${rows[0].name}.`; renderResults(rows, true); return addFromResult(rows[0]); }
   if (!rows.length && csMode() && !res.promos?.length) {
     status.textContent = `Carte en chinois simplifié${lastScanNumber ? ` n° ${lastScanNumber}` : ''} : Pokémon non reconnu, indique son nom puis choisis la carte équivalente pour la cote.`;
     $('#results').innerHTML = '';
@@ -2437,7 +2486,7 @@ async function handleScanResult(res) {
       isNew: true,
     });
   }
-  if (csMode() && rows.length) status.textContent = 'Chinois simplifié : touche la carte qui a la même illustration, elle servira pour la cote. Tu choisiras ensuite l’extension.';
+  if (csMode() && rows.length) status.textContent = `Chinois simplifié : touche la carte qui a la même illustration, elle servira pour la cote. ${rows[0].csSet ? 'L’extension est proposée, vérifie-la.' : 'Tu choisiras ensuite l’extension.'}`;
   else if (res.byImage) status.textContent = res.byImage === 'sure'
     ? `Numéro illisible, carte reconnue à son illustration : « ${rows[0].name} ». Vérifie et touche-la.`
     : 'Numéro illisible. Voici les cartes dont l’illustration ressemble le plus : touche la bonne.';
@@ -4257,12 +4306,23 @@ const radar = createRadar({
 const VARIANT_LABEL = { normal: 'Normale', holo: 'Holo', reverse: 'Reverse', holofoil: 'Holo', reverseholofoil: 'Reverse', foil: 'Foil' };
 const opening = createOpening({
   $, esc, eur, toast, buzz, prefs, savePrefs, norm, SOURCES, load, save, loadIndex, catalogOf, rowEur, loadEv, sameNumber,
-  loadHashes: loadHashIndex,
+  loadHashes: loadJpHashes, loadDex, csNameIn, csSources, isOldJp, plainName,
+  csSets: async () => { await loadIndex('pokemon-cs'); return csSets(); }, csSetLabel,
   imgOf: (key, r) => rowFromIndex(key, r).img,
   variantLabel: (v) => VARIANT_LABEL[String(v).toLowerCase().replace(/[^a-z]/g, '')] ?? v,
-  ownedRefs: (key) => new Set(owned().filter((c) => c.source === key).map((c) => String(c.refId))),
+  ownedRefs: (key) => new Set(owned().filter((c) => c.source === key).map((c) => String(key === 'pokemon-cs' ? c.est?.refId : c.refId))),
   addCards: async (list) => {
-    for (const { key, row, variant, qty } of list) {
+    for (const { key, row, variant, qty, set, number, name } of list) {
+      if (key === 'pokemon-cs') {
+        const r = rowFromIndex('pokemon-jp', row);
+        const card = { uid: uid(), source: key, refId: null, name, set, number: number ?? '', img: r.img, rarity: r.rarity ?? '', game: 'Pokémon', lang: 'CNS', qty, condition: 'NM', variant: 'normal', addedAt: Date.now(), updatedAt: Date.now(), est: { ...estOf(r), variant } };
+        const p = estPrice(card.est);
+        if (p) card.price = p;
+        recordCardPoint(card);
+        collection.push(card);
+        prefs.lastCsSet = set;
+        continue;
+      }
       const card = cardFromRow(rowFromIndex(key, row));
       Object.assign(card, { variant, qty, lang: SOURCES[key].lang });
       const v = row[5]?.[variant];

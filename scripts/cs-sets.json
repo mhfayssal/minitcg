@@ -1,3 +1,18 @@
 [
-  { "id": "30thC", "name": "30th Celebration", "total": 103, "jp": "M6a" }
+  { "id": "CM1C", "name": "超群划空", "total": 189, "date": "2027-01-15", "from": ["M1L", "M1S", "M2", "M2a"] },
+  { "id": "CSV10.6C", "name": "白焰迸涌", "total": 86, "date": "2026-11-06", "from": ["SV11W", "SV11B"] },
+  { "id": "CSV10.5C", "name": "黑雷奔流", "total": 86, "date": "2026-11-06", "from": ["SV11B", "SV11W"] },
+  { "id": "30thC", "name": "30th Celebration", "total": 103, "date": "2026-09-16", "jp": "M6a", "from": ["M6a"] },
+  { "id": "CSV10C", "name": "共逐荣光", "total": 222, "date": "2026-07-16", "from": ["SV10", "SV9", "SV9a", "SV: ex Starter Set Marnie", "SV: ex Starter Set Steven"] },
+  { "id": "CSV9.5C", "from": ["SV8a", "SVM"] },
+  { "id": "CSV9C", "from": ["SV8", "SV7", "SV7a", "SV6a", "SV: Ceruledge ex Stellar", "SV: Sylveon ex Stellar", "SV6", "SV5a", "SVM"] },
+  { "id": "CSV8C", "from": ["SV6", "SV6a", "SV7", "SV5a", "SV8", "SV7a", "SVM", "SV5M", "SV10"] },
+  { "id": "CSV7C", "from": ["SV5M", "SV5K", "SV5a", "SV6", "SVM", "SV: Ancient Koraidon", "SV: Future Miraidon", "SV7", "SV6a", "SV7a", "SV8"] },
+  { "id": "CSV6C", "from": ["SV4K", "SV4M", "SV3a", "SV4a"] },
+  { "id": "CSV5C", "from": ["SV3", "SV3a", "SV4K", "SV4M"] },
+  { "id": "CSV4C", "from": ["SV: ex Start Decks", "SV3", "SV4K", "SV4M", "SV3a", "SV2P", "SV2D", "SV2a", "SV1S", "SV1V", "SV1a"] },
+  { "id": "CSV3C", "from": ["SV2P", "SV2D", "SV3", "SV1S", "SV1V", "SV: ex Start Decks", "SV4K", "SV4M"] },
+  { "id": "CSV2C", "from": ["SV1S", "SV1V", "SV1a", "SV2a"] },
+  { "id": "CSV1C", "from": ["SV1S", "SV1V", "SV1a", "SV2P", "SV2D", "SV2a", "SV3", "SV: ex Start Decks"] },
+  { "id": "151C", "name": "收集啦151", "total": 151, "date": "2025-01-17", "from": ["SV2a", "SV4a"] }
 ]

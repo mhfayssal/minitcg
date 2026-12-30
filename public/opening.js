@@ -41,7 +41,7 @@ export class PackReader {
   get lost() { return this.reads >= 10 && !this.votes.size && !this.nums.size; }
 }
 
-const HASH_KEY = { 'pokemon-fr': 'pokemon', 'pokemon-en': 'pokemon', 'pokemon-cn': 'pokemon-jp' };
+const HASH_KEY = { 'pokemon-fr': 'pokemon', 'pokemon-en': 'pokemon', 'pokemon-cn': 'pokemon-jp', 'pokemon-cs': 'pokemon-jp' };
 // Empreintes des seules cartes de l'extension. Une carte chinoise porte l'image de son équivalente japonaise.
 export function setIndex(index, key, rows) {
   const want = new Map();
@@ -75,6 +75,18 @@ export function packSets(bySet, evSets = [], key = '') {
   return [...out, ...all.filter((x) => !seen.has(x)).reverse()];
 }
 
+// Chinois simplifié : la même illustration, rééditée dans plusieurs extensions japonaises, ne compte que pour une.
+// On garde la carte de l'extension principale (la première dans order).
+export function oneEach(found, order, nameOf) {
+  const out = [];
+  for (const f of found) {
+    const twin = out.find((g) => f.d < g.d + T.gap && nameOf(g.id) === nameOf(f.id));
+    if (!twin) out.push({ ...f });
+    else if (order.get(f.id) < order.get(twin.id)) twin.id = f.id;
+  }
+  return out;
+}
+
 export const packTotal = (items) => items.reduce((a, i) => a + i.eur * i.qty, 0);
 
 // ---------- Écran ----------
@@ -82,21 +94,33 @@ const GOOD = 5; // à partir de 5 €, la carte est mise en valeur
 export function createOpening(x) {
   const { $, esc, eur, toast, buzz, prefs, SOURCES } = x;
   const dlg = $('#opening');
-  const KEYS = ['pokemon-fr', 'pokemon-en', 'pokemon-jp', 'pokemon-cn', 'one-piece', 'gundam', 'dbs-fw', 'dbs-masters'];
-  let ses = null; // { key, set, price, items: [{ ref, variant, qty, eur, sure, alts }] }
+  const KEYS = ['pokemon-fr', 'pokemon-en', 'pokemon-jp', 'pokemon-cn', 'pokemon-cs', 'one-piece', 'gundam', 'dbs-fw', 'dbs-masters'];
+  let ses = null; // { key, set, price, items: [{ ref, variant, qty, eur, sure, alts, number? }] }
+  let csx = null, dex = null; // chinois simplifié : l'extension choisie, et le Pokédex pour les noms
   let cat = null, sub = null, cam = null, reader = null, wake = null, last = null, skip = null, gen = 0, saving = Promise.resolve(), setup = null;
   const num = (v) => { const n = parseFloat(String(v ?? '').replace(/\s/g, '').replace(',', '.')); return n > 0 && n < 10000 ? Math.round(n * 100) / 100 : null; };
   const store = () => { const copy = ses?.items.length ? structuredClone(ses) : null; saving = saving.then(() => x.save('opening', copy)).catch(() => {}); return saving; };
   const rowOf = (ref) => cat.get(String(ref));
   const variants = (r) => Object.keys(r[5] ?? {});
   const plain = (r) => variants(r).find((v) => /^normal$/i.test(v)) ?? variants(r)[0] ?? 'normal';
-  const priceOf = (r, v) => x.rowEur(ses.key, r[5], v);
+  const priceOf = (r, v) => x.rowEur(src(), r[5], v);
+  // chinois simplifié : les cartes et les cotes sont celles des extensions japonaises d'origine
+  const src = (key = ses.key) => (key === 'pokemon-cs' ? 'pokemon-jp' : key);
+  const nameOf = (r) => (ses.key === 'pokemon-cs' ? x.csNameIn(dex, `${r[1]} ${r[6] ?? ''}`) : r[1]);
+  const numberOf = (i, r) => (ses.key !== 'pokemon-cs' ? r[3] : i.number || 'n° à compléter');
   const count = () => ses.items.reduce((a, i) => a + i.qty, 0);
   const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
 
   async function useSet(key, set) {
-    const idx = await x.loadIndex(key);
-    const rows = x.catalogOf(idx).bySet.get(set) ?? [];
+    const idx = await x.loadIndex(src(key));
+    const { bySet } = x.catalogOf(idx);
+    let rows = bySet.get(set) ?? [];
+    csx = null;
+    if (key === 'pokemon-cs') {
+      csx = (await x.csSets()).find((s) => x.csSetLabel(s) === set) ?? null;
+      rows = csx ? x.csSources(csx, [...bySet.keys()]).flatMap((n) => bySet.get(n)) : [];
+      dex = await x.loadDex().catch(() => null);
+    }
     cat = new Map(rows.map((r) => [String(r[0]), r]));
     return rows;
   }
@@ -118,9 +142,11 @@ export function createOpening(x) {
     s.list = null; s.err = ''; s.set = null;
     renderSetup();
     try {
-      const [idx, ev] = await Promise.all([x.loadIndex(key), x.loadEv().catch(() => null)]);
+      const [idx, ev] = await Promise.all([x.loadIndex(src(key)), x.loadEv().catch(() => null)]);
+      const { bySet } = x.catalogOf(idx);
+      const cs = key === 'pokemon-cs' ? (await x.csSets()).map((c) => ({ name: x.csSetLabel(c), rows: x.csSources(c, [...bySet.keys()]).flatMap((n) => bySet.get(n)), total: c[2], price: null })).filter((l) => l.rows.length) : null;
       if (setup !== s || s.key !== key) return;
-      s.list = packSets(x.catalogOf(idx).bySet, ev?.sets ?? [], key);
+      s.list = cs ?? packSets(bySet, ev?.sets ?? [], key);
       const prev = s.list.find((l) => l.name === prefs.packSet);
       if (prev) pick(prev);
     } catch (e) {
@@ -136,7 +162,7 @@ export function createOpening(x) {
     if (!s.list) return '<p class="hint">Chargement des extensions…</p>';
     const words = x.norm(s.q).split(/\s+/).filter(Boolean);
     const hits = s.list.filter((l) => { const n = x.norm(l.name); return words.every((w) => n.includes(w)); });
-    return hits.slice(0, 30).map((l) => `<button type="button" class="op-set ${s.set === l ? 'on' : ''}" data-set="${s.list.indexOf(l)}" aria-pressed="${s.set === l}"><span>${esc(l.name)}</span><small>${plural(l.rows.length, 'carte')}</small></button>`).join('') || '<p class="hint">Aucune extension à ce nom.</p>';
+    return hits.slice(0, 30).map((l) => `<button type="button" class="op-set ${s.set === l ? 'on' : ''}" data-set="${s.list.indexOf(l)}" aria-pressed="${s.set === l}"><span>${esc(l.name)}</span><small>${plural(l.total ?? l.rows.length, 'carte')}</small></button>`).join('') || '<p class="hint">Aucune extension à ce nom.</p>';
   }
   function renderSetup() {
     const s = setup;
@@ -195,11 +221,11 @@ export function createOpening(x) {
     $('#op-frame').classList.add('hit');
     $('#op-frame').classList.toggle('good', item.eur >= GOOD);
     $('#op-more').classList.toggle('hidden', !dup);
-    tag(dup ? `Déjà comptée : ${r[1]}` : r[1], 'ok');
+    tag(dup ? `Déjà comptée : ${nameOf(r)}` : nameOf(r), 'ok');
   }
   function renderReel() {
     const n = count(), total = packTotal(ses.items);
-    $('#op-reel').innerHTML = ses.items.map((i) => { const r = rowOf(i.ref); return `<span class="op-mini ${i.eur >= GOOD ? 'good' : ''}">${x.imgOf(ses.key, r) ? `<img src="${esc(x.imgOf(ses.key, r))}" alt="">` : `<em>${esc(r[3])}</em>`}<b>${i.qty > 1 ? `×${i.qty} ` : ''}${i.eur ? eur(i.eur) : '—'}</b></span>`; }).join('');
+    $('#op-reel').innerHTML = ses.items.map((i) => { const r = rowOf(i.ref); return `<span class="op-mini ${i.eur >= GOOD ? 'good' : ''}">${x.imgOf(src(), r) ? `<img src="${esc(x.imgOf(src(), r))}" alt="">` : `<em>${esc(numberOf(i, r))}</em>`}<b>${i.qty > 1 ? `×${i.qty} ` : ''}${i.eur ? eur(i.eur) : '—'}</b></span>`; }).join('');
     $('#op-reel').scrollLeft = 1e6;
     $('#op-count').textContent = plural(n, 'carte');
     $('#op-total').textContent = eur(total);
@@ -240,35 +266,49 @@ export function createOpening(x) {
     dlg.showModal();
     $('#op-set').textContent = ses.set;
     hidePrice(); renderReel(); tag('Ouverture de la caméra…');
-    const rows = [...cat.values()];
+    const rows = [...cat.values()], order = new Map([...cat.keys()].map((k, i) => [k, i]));
     sub = null;
     const c = cam = new PackScanner($('#op-video'), { getFrameRect: frameRect });
     const pk = SOURCES[ses.key].game === 'Pokémon';
     c.zones = pk ? [0, 5] : ses.key === 'one-piece' ? [2, 3] : ses.key === 'gundam' ? [1, 4] : [0, 3];
+    const nums = new Map(); // numéros lus sur la carte visible (chinois simplifié)
+    const current = () => ses.items.find((i) => i.ref === last);
+    c.wantNumber = () => !!csx && last !== skip && !!current() && !current().number;
     c.onTorch = (on) => $('#op-torch').classList.toggle('on', on);
-    c.onMove = () => { reader.moved(); last = null; hidePrice(); tag(count() ? 'Pose la carte suivante' : 'Pose la première carte'); };
+    c.onMove = () => { nums.clear(); reader.moved(); last = null; hidePrice(); tag(count() ? 'Pose la carte suivante' : 'Pose la première carte'); };
     c.wantRead = () => last == null;
     // renvoie true quand il faut aussi lire le numéro
     c.onHashes = (hashes) => {
       if (!sub) return true;
       if (sub.ids.length) {
-        const found = searchIndex(sub, hashes, 12);
+        let found = searchIndex(sub, hashes, 12);
+        if (csx) found = oneEach(found, order, (id) => x.plainName(rowOf(id)[1]));
         const ok = reader.image(found);
         if (ok) { accept(ok); return false; }
         if (reader.reads >= 3 && !reader.votes.size) skip = null; // la carte retirée n'est plus là : elle peut revenir
         tag('Lecture…');
         if (reader.lost) tag('Pas reconnue : énergie ou autre extension ? Passe à la suivante', 'warn');
-        return reader.stuck;
+        return reader.stuck && (!csx || !!csx[4]);
       }
       tag('Lecture du numéro : garde la carte immobile');
       return true;
     };
     c.onNumber = (f) => {
+      if (csx && last) {
+        const p = f.pokemon.find((q) => q.total === csx[2]), item = current();
+        if (!p || !item || item.number) return;
+        const n = (nums.get(p.n) ?? 0) + 1;
+        nums.set(p.n, n);
+        if (n >= 2) { item.number = `${String(p.n).padStart(3, '0')}/${String(p.total).padStart(3, '0')}`; store(); renderReel(); }
+        return;
+      }
+      // en chinois simplifié, le numéro n'identifie la carte que si l'extension suit la numérotation japonaise
+      if (csx && !csx[4]) return;
       const test = f.pokemon.length ? (s) => f.pokemon.some((p) => x.sameNumber(p.n, p.total)(s)) : (s) => f.codes.some((k) => s === k || s.startsWith(k));
       const ok = reader.number(rows.filter((r) => test(String(r[3]).toUpperCase().replace(/\s/g, ''))).map((r) => String(r[0])));
       if (ok) accept(ok);
     };
-    x.loadHashes().then((index) => { if (my === gen) sub = setIndex(index, ses.key, rows); });
+    x.loadHashes(!!csx && rows.some((r) => x.isOldJp(r[2]))).then((index) => { if (my === gen) sub = setIndex(index, ses.key, rows); });
     try {
       await c.start();
       if (my !== gen) return;
@@ -317,12 +357,12 @@ export function createOpening(x) {
     $('#sheet-body').innerHTML = `<div class="sheet-inner op-recap"><div class="grabber"></div>
       <h2>Bilan du booster</h2>
       <p class="op-sum"><b>${eur(total)}</b>${d == null ? '' : `<span class="${d >= 0 ? 'up' : 'down'}">${eur(d, true)} pour un booster à ${eur(ses.price)}</span>`}</p>
-      <p class="hint">${plural(count(), 'carte')}, ${fresh ? `dont ${plural(fresh, 'nouvelle')} pour toi` : 'aucune nouvelle pour toi'}${best?.eur ? `. La meilleure : ${esc(rowOf(best.ref)[1])}, ${eur(best.eur)}` : ''}.</p>
+      <p class="hint">${plural(count(), 'carte')}, ${fresh ? `dont ${plural(fresh, 'nouvelle')} pour toi` : 'aucune nouvelle pour toi'}${best?.eur ? `. La meilleure : ${esc(nameOf(rowOf(best.ref)))}, ${eur(best.eur)}` : ''}.</p>
       <p class="hint">Touche une carte pour corriger la version (normale, reverse…).${check ? ` <b>${check} à vérifier.</b>` : ''}</p>
       <ul class="rows">${ses.items.map((i, k) => {
-        const r = rowOf(i.ref), img = x.imgOf(ses.key, r);
+        const r = rowOf(i.ref), img = x.imgOf(src(), r);
         return `<li data-i="${k}" tabindex="0">${img ? `<img class="thumb" src="${esc(img)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
-          <div class="meta"><div class="name">${esc(r[1])}</div><div class="sub">${esc(r[3])} · ${esc(variants(r).length > 1 ? x.variantLabel(i.variant) : r[4] ?? '')}${have.has(i.ref) ? '' : ' · nouvelle'}</div>${i.sure ? '' : '<div class="op-check">À vérifier</div>'}</div>
+          <div class="meta"><div class="name">${esc(nameOf(r))}</div><div class="sub">${esc(numberOf(i, r))} · ${esc(variants(r).length > 1 ? x.variantLabel(i.variant) : r[4] ?? '')}${have.has(i.ref) ? '' : ' · nouvelle'}</div>${i.sure ? '' : '<div class="op-check">À vérifier</div>'}</div>
           <div class="amt">${i.qty > 1 ? `×${i.qty} ` : ''}${i.eur ? eur(i.eur) : '—'}</div></li>${openItem === k ? editHTML(i) : ''}`;
       }).join('')}</ul>
       <div class="sheet-actions"><button type="button" class="btn ghost" data-op="more">Continuer à scanner</button><button type="button" class="btn foil" data-op="add" ${count() ? '' : 'disabled'}>Ajouter ${plural(count(), 'carte')}</button></div>
@@ -331,12 +371,14 @@ export function createOpening(x) {
     </div>`;
     $('#sheet').scrollTop = keep;
     $('#sheet').onclick = onRecap;
+    if ($('#op-no')) $('#op-no').oninput = (e) => { ses.items[openItem].number = e.target.value.trim(); store(); };
   }
   function editHTML(i) {
     const r = rowOf(i.ref);
     const vs = variants(r).length > 1 ? `<div class="chips">${variants(r).map((v) => `<button type="button" data-v="${esc(v)}" class="${v === i.variant ? 'on' : ''}">${esc(x.variantLabel(v))} ${eur(priceOf(r, v))}</button>`).join('')}</div>` : '';
     const alts = i.alts.length > 1 ? `<div class="chips">${i.alts.map((a) => rowOf(a)).filter(Boolean).map((q) => `<button type="button" data-alt="${esc(q[0])}" class="${String(q[0]) === i.ref ? 'on' : ''}">${esc(q[1])} ${esc(q[3])}, ${eur(priceOf(q, plain(q)))}</button>`).join('')}</div>` : '';
-    return `<li class="op-edit">${alts}${vs}<div class="op-qty"><button type="button" class="btn ghost" data-q="-1" aria-label="Une de moins">−</button><span>${i.qty}</span><button type="button" class="btn ghost" data-q="1" aria-label="Une de plus">+</button><button type="button" class="btn danger" data-q="0">Retirer</button></div></li>`;
+    const no = ses.key === 'pokemon-cs' ? `<label class="field">Numéro imprimé<input id="op-no" value="${esc(i.number ?? '')}" placeholder="Ex. 045/${csx?.[2] ?? 207}"></label>` : '';
+    return `<li class="op-edit">${no}${alts}${vs}<div class="op-qty"><button type="button" class="btn ghost" data-q="-1" aria-label="Une de moins">−</button><span>${i.qty}</span><button type="button" class="btn ghost" data-q="1" aria-label="Une de plus">+</button><button type="button" class="btn danger" data-q="0">Retirer</button></div></li>`;
   }
   let busy = false;
   async function onRecap(e) {
@@ -364,7 +406,7 @@ export function createOpening(x) {
       busy = true; // un double appui ne doit pas ajouter deux fois
       try {
         const n = count();
-        await x.addCards(ses.items.map((i) => ({ key: ses.key, row: rowOf(i.ref), variant: i.variant, qty: i.qty })));
+        await x.addCards(ses.items.map((i) => ({ key: ses.key, row: rowOf(i.ref), variant: i.variant, qty: i.qty, set: ses.set, number: i.number, name: nameOf(rowOf(i.ref)) })));
         ses.items = [];
         await store();
         buzz(30);

@@ -1,5 +1,6 @@
 // Génère public/data/*.json à partir de tcgcsv.com (miroir quotidien des prix TCGplayer)
 // + le taux USD→EUR de la BCE. Lancé chaque nuit par GitHub Actions. Node 20+, aucune dépendance.
+import { csSources, isOldJp } from '../public/cs.js';
 import { mkdir, readFile, readdir, writeFile, mkdtemp } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -317,12 +318,18 @@ async function buildImageHashes(catalogs) {
   const entries = [];
   for (const r of pokemonEnRows) if (r[7] && /^(sv|me)/i.test(r[0])) entries.push({ key: 'pokemon', id: r[0], url: `${r[7]}/low.webp` });
   for (const r of catalogs['pokemon-jp'] ?? []) if (/^(SV|M\d|m\d|MEGA)/i.test(r[2]) && Object.keys(r[5] ?? {}).length) entries.push({ key: 'pokemon-jp', id: r[0], url: tp(r[0]) });
+  for (const r of catalogs['pokemon-jp'] ?? []) if (isOldJp(r[2]) && Object.keys(r[5] ?? {}).length) entries.push({ key: 'pokemon-jp-old', id: r[0], url: tp(r[0]) });
   for (const key of ['one-piece', 'gundam', 'dbs-fw']) for (const r of catalogs[key] ?? []) if (Object.keys(r[5] ?? {}).length) entries.push({ key, id: r[0], url: tp(r[0]) });
   const sources = await buildHashes(entries, {
     cachePath: new URL('.hash-cache.json', import.meta.url),
     maxNew: Number(process.env.HASH_MAX_NEW ?? 60000),
     ua: UA,
   });
+  // Soleil et Lune, Épée et Bouclier japonais : à part, chargées seulement pour les extensions chinoises simplifiées de ces ères
+  const old = sources['pokemon-jp-old'];
+  delete sources['pokemon-jp-old'];
+  if (old) await writeFile(new URL('hashes-jp-old.json', OUT), JSON.stringify({ v: 1, sources: { 'pokemon-jp': old } }));
+  console.log(`  empreintes japonaises : ${sources['pokemon-jp']?.length ?? 0} récentes, ${old?.length ?? 0} anciennes`);
   await writeFile(new URL('hashes.json', OUT), JSON.stringify({ v: 1, sources }));
 }
 
@@ -605,10 +612,20 @@ async function main() {
   const cn = await buildChineseCatalog(jpByProduct, meta.usdToEur);
   const cs = await buildSimplifiedCatalog(jpByProduct, meta.usdToEur);
   if (cs) {
-    // extensions chinoises simplifiées absentes de TCGdex ; jp = extension japonaise aux mêmes numéros
-    const extra = JSON.parse(await readFile(new URL('./cs-sets.json', import.meta.url), 'utf8')).filter((x) => !cs.sets.some((s) => s[0].toLowerCase() === x.id.toLowerCase()));
-    cs.sets.unshift(...extra.map((x) => [x.id, x.name, x.total, '', x.jp]));
-    for (const x of extra) console.log(`  CN simplifié ${x.id} : ${[...jpByProduct.values()].filter((r) => r[2].startsWith(`${x.jp}:`)).length} cartes japonaises équivalentes (${x.jp})`);
+    // cs-sets.json : origine japonaise de chaque extension, et celles que TCGdex n'a pas encore ; jp = mêmes numéros
+    for (const x of JSON.parse(await readFile(new URL('./cs-sets.json', import.meta.url), 'utf8'))) {
+      let st = cs.sets.find((y) => y[0].toLowerCase() === x.id.toLowerCase());
+      if (!st) { if (!x.name) continue; cs.sets.push(st = [x.id, x.name, x.total, x.date ?? '']); }
+      st[4] = x.jp ?? ''; st[5] = x.from;
+    }
+    cs.sets.sort((p, q) => q[3].localeCompare(p[3]));
+    const jpNames = [...new Set([...jpByProduct.values()].map((r) => r[2]))];
+    { const en = [...jpByProduct.values()].filter((r) => /\b(grass|fire|water|lightning|psychic|fighting|darkness|metal) energy/i.test(r[1])); console.log(`  énergies de base japonaises : ${en.length}, ${en.filter((r) => /^(m|sv)/i.test(r[2])).slice(0, 90).map((r) => [r[0], r[1], r[2].split(':')[0], r[3], r[4], Object.values(r[5] ?? {})[0]].join('/')).join(' | ')}`); }
+    for (const x of cs.sets) {
+      const names = new Set(csSources(x, jpNames));
+      const absent = (x[5] ?? []).filter((c) => !csSources([x[0], '', 0, '', '', [c]], jpNames).length);
+      console.log(`  CN simplifié ${x[0]} (/${x[2]}) : ${[...jpByProduct.values()].filter((r) => names.has(r[2])).length} cartes japonaises dans ${names.size} extensions${absent.length ? `, introuvables : ${absent.join(' ')}` : ''}`);
+    }
     await writeFile(new URL('pokemon-cs.json', OUT), JSON.stringify(cs));
   }
   if (jaNames.size) {
