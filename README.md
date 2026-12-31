@@ -8,6 +8,7 @@ PWA perso pour suivre une collection Pokémon (FR / JP / CN), Gundam, Dragon Bal
 - **Classeur** : pages de 9 pochettes comme un vrai classeur, ou vue liste. Filtre par jeu, tri par valeur, plus-value, set, date d'ajout. Les cartes cotées à 20 € ou plus ont un reflet holo.
 - **Fiche carte** : grande carte inclinable au doigt avec reflet holo, cote, prix payé, plus-value, courbe de la carte, +1 exemplaire en un geste, lien vers Cardmarket ou TCGplayer.
 - **Ajout** : bouton + central, scan photo du numéro ou recherche, puis « Ranger dans le classeur » ou « Mettre en wishlist ».
+- **Comparer un échange** : tes cartes d’un côté, celles de l’autre personne en face, espèces comprises. L’appli dit qui y gagne (équitable jusqu’à 10 % d’écart), propose de quoi équilibrer, puis met le classeur à jour quand tu valides.
 - **Wishlist** : prix actuel, objectif de prix, signal quand la cote passe sous ton objectif, « Je l'ai eue » pour la ranger.
 - Les cotes se mettent à jour toutes seules à l'ouverture (au plus toutes les 12 h).
 

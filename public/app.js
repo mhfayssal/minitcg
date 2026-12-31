@@ -8,6 +8,7 @@ import { makeDex, GEN_LABELS, frenchName } from './dex.js';
 import { scoreRow } from './importer.js';
 import { createRadar } from './radar.js';
 import { createOpening, setIndex } from './opening.js';
+import { createTrade } from './trade.js';
 import { watchImages, bestSrc, biggest } from './images.js';
 import { rarityInfo, secretOf, oneInOf, verdictOf, LEGEND } from './rarity.js';
 import './alerts.js';
@@ -1767,7 +1768,7 @@ function openSoldSheet(c) {
       <div class="sheet-title">
         <h2>${esc(c.name)}</h2>
         <p>${esc(c.set)}${c.number ? ` · n° ${esc(c.number)}` : ''} · ${esc(langLabel(c.lang))}${isGraded(c) ? ` · <b class="grade-chip">${esc(gradeText(c))}</b>` : ''}</p>
-        <p class="sold-line">Vendue le ${fmtDate(c.sale.date)}${c.sale.where ? ` sur ${esc(c.sale.where)}` : ''}${q > 1 ? ` · ${q} exemplaires` : ''}</p>
+        <p class="sold-line">${c.sale.where === 'Échange' ? 'Échangée' : 'Vendue'} le ${fmtDate(c.sale.date)}${c.sale.where && c.sale.where !== 'Échange' ? ` sur ${esc(c.sale.where)}` : ''}${q > 1 ? ` · ${q} exemplaires` : ''}</p>
       </div>
       <div class="stat-row">
         <div><span>${eur(net)}</span><small>encaissé${c.sale.fees ? `, frais déduits (${eur(c.sale.fees)})` : ''}</small></div>
@@ -1990,6 +1991,7 @@ const val = (v) => (v == null ? '' : String(v).replace('.', ','));
 function openForm({ card, isNew, variants = [], title }) {
   if (isNew && scanGrading && !card.grading) { card.grading = scanGrading; card.condition = 'Gradée'; }
   if (isNew) scanGrading = null;
+  const forTrade = isNew ? pickSide : null;
   const cs = card.source === 'pokemon-cs';
   const manual = card.source === 'manual' || cs;
   const wish = card.list === 'wish';
@@ -2019,8 +2021,8 @@ function openForm({ card, isNew, variants = [], title }) {
       ${isSealed(card) || card.source === 'pokemon-jp' || card.source === 'pokemon-cn' ? `<label class="field">Langue<select name="lang">${optsLang(card.lang || 'FR')}</select></label>` : ''}
       <label class="field" id="cond-field" ${isGraded(card) || isSealed(card) ? 'hidden' : ''}>État<select name="condition">${opts(CONDITIONS, CONDITIONS.includes(card.condition) ? card.condition : 'NM')}</select></label>
       ${variants.length > 1 ? `<label class="field">Version<select name="variant">${opts(variants, card.variant)}</select></label>` : ''}
-      <label class="field">Payé l'unité (€)<input name="buyPrice" inputmode="decimal" value="${val(card.buyPrice)}" placeholder="facultatif"></label>
-      ${wish || isNew ? `<label class="field">Objectif wishlist (€)<input name="target" inputmode="decimal" value="${val(card.target)}" placeholder="prix visé"></label>` : ''}
+      ${forTrade ? '' : `<label class="field">Payé l'unité (€)<input name="buyPrice" inputmode="decimal" value="${val(card.buyPrice)}" placeholder="facultatif"></label>`}
+      ${wish || (isNew && !forTrade) ? `<label class="field">Objectif wishlist (€)<input name="target" inputmode="decimal" value="${val(card.target)}" placeholder="prix visé"></label>` : ''}
       <label class="field"><span id="manual-label">${isGraded(card) ? 'Cote gradée (€)' : 'Cote manuelle (€)'}</span><input name="manualPrice" inputmode="decimal" value="${val(card.manualPrice)}" placeholder="${isGraded(card) ? 'prix d’une vente récente' : cs ? 'remplace l’estimation' : manual ? 'ta propre estimation' : 'remplace la cote'}"></label>
     </div>
     <div class="grading ${isGraded(card) ? 'on' : ''}" ${isSealed(card) ? 'hidden' : ''}>
@@ -2033,7 +2035,7 @@ function openForm({ card, isNew, variants = [], title }) {
         <label class="field span2">N° de certificat<input name="cert" inputmode="numeric" autocomplete="off" value="${esc(card.grading?.cert ?? '')}" placeholder="facultatif, sur l’étiquette"></label>
       </div>
     </div>`;
-  $('#dlg-actions').innerHTML = isNew
+  $('#dlg-actions').innerHTML = forTrade ? '<button value="cancel" class="btn ghost" formnovalidate>Annuler</button><button value="ok" class="btn foil">Ajouter à l’échange</button>' : isNew
     ? '<button value="wish" class="btn ghost">Mettre en wishlist</button><button value="ok" class="btn foil">Ranger dans le classeur</button>'
     : '<button value="delete" class="btn danger" formnovalidate>Retirer</button><button value="ok" class="btn">Enregistrer</button>';
 
@@ -2122,6 +2124,7 @@ function openForm({ card, isNew, variants = [], title }) {
         delete card.prices;
       }
       if (card._full) { card.price = tcgdexPrice(card._full, card.variant) ?? card.price; delete card._full; }
+      if (forTrade) return trade.pick(forTrade, card);
       recordCardPoint(card);
       if (isNew) collection.push(card);
       buzz(18);
@@ -2231,6 +2234,8 @@ function renderResults(rows, withSource = false) {
 }
 
 async function addFromResult(r) {
+  // pour un échange, la cote du catalogue suffit : pas de fiche à remplir (sauf carte gradée, scellée, chinois simplifié ou sans cote)
+  if (pickSide && !scanGrading && !csMode() && !r.asCs && r.key !== 'pokemon-cs' && !SOURCES[r.key].sealed && rowEur(r.key, r.prices)) return trade.pick(pickSide, cardFromRow(r));
   if (r.key === 'pokemon-cs') {
     if (r.cs === 'species') return openCsForm({ name: r.name, img: fromScan() ? lastScanThumb : '' });
     if (r.cs === 'blank') return openCsForm({ img: fromScan() ? lastScanThumb : '', number: fromScan() ? lastScanNumber : '' });
@@ -3646,9 +3651,10 @@ function renderTeamTab(team) {
     <div class="meta"><div class="name">${esc(c.name)}</div><div class="sub">${esc(c.set)} ${esc(c.number ?? '')}</div><div class="owners">${label} <b>${first(id)}</b></div></div>
     <div class="amt">${unitEur(c) || c.value ? eur(c.value ?? unitEur(c)) : ''}</div></li>`;
   box.innerHTML = `
+    <button type="button" class="page-cta tr-team" data-trade="1"><span><strong>Comparer un échange</strong><small>Vois qui y gagne avant d’accepter</small></span></button>
     <div class="panel"><h2>Ta wishlist, chez eux</h2><ul class="rows">${forMe.length ? forMe.map((m) => row(m, 'chez')).join('') : '<li class="empty">Personne n’a encore une carte de ta wishlist.</li>'}</ul></div>
     <div class="panel"><h2>Leur wishlist, chez toi</h2><ul class="rows">${forThem.length ? forThem.map((m) => row(m, 'recherchée par')).join('') : '<li class="empty">Tu n’as aucune carte de leurs wishlists.</li>'}</ul></div>`;
-  box.onclick = (e) => { const li = e.target.closest('[data-member]'); if (li) openProfile(li.dataset.member, 'team'); };
+  box.onclick = (e) => { if (e.target.closest('[data-trade]')) return showView('trade'); const li = e.target.closest('[data-member]'); if (li) openProfile(li.dataset.member, 'team'); };
 }
 
 async function createTeamFlow() {
@@ -3782,10 +3788,11 @@ function onAccountState({ user, state }) {
 // Passer d'un onglet à l'autre remplace l'entrée : retour ramène toujours à l'accueil, puis quitte l'appli.
 const TABS = ['home', 'binder', 'add', 'wish', 'team'];
 const nav = { state: { v: 'home', depth: 0, prev: null }, queued: false, moving: false, y: 0 };
-const navId = (s) => (s ? [s.v, s.set, s.bdr].filter(Boolean).join('|') : '');
+const navId = (s) => (s ? [s.v, s.set, s.bdr, s.pick].filter(Boolean).join('|') : '');
 function navHere() {
   const v = document.querySelector('.view.active')?.id.replace('view-', '') || 'home';
   const s = { v };
+  if (v === 'add' && pickSide) s.pick = pickSide;
   if (v === 'binder' && prefs.binderMode === 'sets' && setUI.open) s.set = setUI.open;
   if (v === 'binder' && prefs.binderMode === 'binders' && binderUI.open) s.bdr = binderUI.open;
   return s;
@@ -3802,7 +3809,7 @@ function track() {
 function navSync() {
   const s = navHere(), cur = nav.state;
   if (navId(s) === navId(cur)) return;
-  const tab = TABS.includes(s.v) && !s.set && !s.bdr;
+  const tab = TABS.includes(s.v) && !s.set && !s.bdr && !s.pick;
   const want = s.v === 'home' ? 0 : tab ? 1 : cur.depth + 1;
   if (want < cur.depth) { nav.moving = true; window.history.go(want - cur.depth); return; } // la suite dans popstate
   if (want === cur.depth) return navWrite('replaceState', s, want, cur.prev);
@@ -3824,6 +3831,7 @@ async function navApply(s) {
     if (binderUI.open !== (s.bdr ?? null)) { binderUI.open = s.bdr ?? null; binderUI.filter = 'all'; }
     markBinderMode();
   }
+  setPick(s.pick ?? null);
   showView(s.v, { focus: false });
   if (s.v === 'binder') await renderBinder();
   if (s.y) requestAnimationFrame(() => window.scrollTo({ top: s.y }));
@@ -3843,7 +3851,20 @@ function markBinderMode() {
   document.querySelectorAll('#binder-mode [data-m]').forEach((x) => x.classList.toggle('on', x.dataset.m === (prefs.binderMode || 'cards')));
 }
 
+// Écran « Ajouter » ouvert depuis un échange : la carte choisie va dans l'échange, pas dans le classeur
+let pickSide = null; // 'give' | 'get'
+function setPick(side) {
+  if (pickSide === side) return;
+  pickSide = side;
+  scanGrading = null;
+  $('#view-add').classList.toggle('picking', !!side);
+  $('#add-title').textContent = side === 'give' ? 'Carte que tu donnes' : side ? 'Carte que tu reçois' : 'Ajouter une carte';
+  $('#results').innerHTML = ''; $('#results')._rows = []; $('#results')._fromScan = false;
+  $('#search-status').textContent = ''; $('#q').value = '';
+  $('#scan-preview').classList.add('hidden');
+}
 function showView(v, { focus = true } = {}) {
+  if (v !== 'add') setPick(null);
   document.querySelectorAll('.view').forEach((el) => el.classList.toggle('active', el.id === `view-${v}`));
   document.querySelectorAll('.dock button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
   window.scrollTo({ top: 0 });
@@ -3852,15 +3873,19 @@ function showView(v, { focus = true } = {}) {
   if (v === 'add' && focus) setTimeout(() => $('#q').focus({ preventScroll: true }), 0);
   if (v === 'team') renderTeam();
   if (v === 'radar') radar.open();
+  if (v === 'trade') trade.show();
   track();
 }
-document.querySelectorAll('.dock button').forEach((b) => (b.onclick = () => { buzz(6); showView(b.dataset.view); }));
+document.querySelectorAll('.dock button').forEach((b) => (b.onclick = () => { buzz(6); setPick(null); showView(b.dataset.view); }));
 document.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => showView(b.dataset.go)));
 $('#settings-btn').onclick = () => showView('settings');
 document.querySelectorAll('[data-ev]').forEach((b) => (b.onclick = () => openEv()));
 $('#ev-back').onclick = () => navBack() || showView(evFrom);
 document.querySelectorAll('[data-sorties]').forEach((b) => (b.onclick = () => openSorties()));
 document.querySelectorAll('[data-radar]').forEach((b) => (b.onclick = () => showView('radar')));
+$('#trade-open').onclick = () => { buzz(8); showView('trade'); };
+$('#trade-back').onclick = () => navBack() || showView('add');
+$('#pick-back').onclick = () => navBack('trade') || showView('trade');
 $('#radar-back').onclick = () => navBack() || showView('home');
 $('#sorties-back').onclick = () => navBack() || showView('home');
 $('#share-btn').onclick = () => openShareSheet();
@@ -4463,6 +4488,7 @@ const radar = createRadar({
 });
 // ---------- Ouverture de booster ----------
 const VARIANT_LABEL = { normal: 'Normale', holo: 'Holo', reverse: 'Reverse', holofoil: 'Holo', reverseholofoil: 'Reverse', foil: 'Foil' };
+const variantLabel = (v) => VARIANT_LABEL[String(v).toLowerCase().replace(/[^a-z]/g, '')] ?? v;
 const opening = createOpening({
   $, esc, eur, toast, buzz, prefs, savePrefs, norm, SOURCES, load, save, loadIndex, catalogOf, rowEur, loadEv, sameNumber,
   loadHashes: loadJpHashes, loadDex, csNameIn, csSources, isOldJp, plainName,
@@ -4470,7 +4496,7 @@ const opening = createOpening({
   rarityFor, oddsHTML, symHTML,
   sharePull: async (d) => deliverFile(await drawPull(d), 'mon-tirage.png'),
   imgOf: (key, r) => rowFromIndex(key, r).img,
-  variantLabel: (v) => VARIANT_LABEL[String(v).toLowerCase().replace(/[^a-z]/g, '')] ?? v,
+  variantLabel,
   ownedRefs: (key) => new Set(owned().filter((c) => c.source === key).map((c) => String(key === 'pokemon-cs' ? c.est?.refId : c.refId))),
   addCards: async (list) => {
     for (const { key, row, variant, qty, set, number, name } of list) {
@@ -4490,6 +4516,48 @@ const opening = createOpening({
       if (typeof v === 'number') card.price = { value: v, currency: idxCurrency(key), at: Date.now() };
       recordCardPoint(card);
       collection.push(card);
+    }
+    await persist(); await snapshot(); renderAll();
+  },
+});
+// ---------- Comparateur d'échange ----------
+const variantRow = (c) => catalogOf(idxLoaded[c.source])?.byRef.get(c.refId);
+const trade = createTrade({
+  $, esc, eur, toast, buzz, norm, load, save, num, track, owned, unitEur, shortName, langLabel,
+  ownedCard: (u) => owned().find((c) => c.uid === u),
+  tradeable: () => owned().filter((c) => hasTag(c, 'À échanger')),
+  // même carte dans le classeur : celles de la liste « À échanger » d'abord
+  matchOwned: (k) => owned().filter((c) => c.source === k.source && isGraded(c) === isGraded(k) && (k.refId != null ? String(c.refId) === String(k.refId) : k.est ? String(c.est?.refId) === String(k.est.refId) : k.source === 'manual' && k.name && cardKey(c) === cardKey(k)))
+    .sort((a, b) => hasTag(b, 'À échanger') - hasTag(a, 'À échanger')),
+  priceNote: (c) => { const n = costLabel(c); return typeof c.manualPrice === 'number' && !isGraded(c) ? 'ta cote' : n === 'cote' ? '' : n === 'cote (convertie)' ? 'cote US convertie' : n; },
+  conditions: (c) => (isGraded(c) || isSealed(c) ? [] : CONDITIONS),
+  loadVariants: async (c) => { if (idxLoaded[c.source] || !SOURCES[c.source] || c.source === 'pokemon-cs') return false; await loadIndex(c.source).catch(() => null); return !!idxLoaded[c.source]; },
+  variantsOf: (c) => (isGraded(c) || typeof c.manualPrice === 'number' ? [] : Object.entries(variantRow(c)?.[5] ?? {}).map(([id, v]) => ({ id, label: variantLabel(id), eur: idxCurrency(c.source) === 'USD' ? v * meta.usdToEur : v }))),
+  setVariant: (c, v) => { const p = variantRow(c)?.[5]?.[v]; c.variant = v; if (typeof p === 'number') c.price = { value: p, currency: idxCurrency(c.source), at: Date.now() }; },
+  scan: (side) => { setPick(side); showView('add', { focus: false }); openScanner(); },
+  find: (side) => { setPick(side); showView('add'); },
+  back: () => { if ($('#view-add').classList.contains('active')) navBack('trade') || showView('trade'); },
+  done: () => { showView('binder'); renderBinder(); },
+  commit: async (out, inn) => {
+    const now = Date.now();
+    for (const { uid: u, qty, eur: price } of out) {
+      const c = owned().find((k) => k.uid === u);
+      if (!c) continue;
+      let gone = c;
+      if (qty < (c.qty || 1)) { // une partie des exemplaires : la carte est dédoublée, comme pour une vente
+        gone = { ...structuredClone(c), uid: uid(), qty, hist: [] };
+        c.qty -= qty; c.updatedAt = now;
+        collection.push(gone);
+      }
+      Object.assign(gone, { list: 'sold', sale: { price, date: now, where: 'Échange' }, updatedAt: now });
+    }
+    for (const { card, qty, eur: price } of inn) {
+      const c = { ...structuredClone(card), uid: uid(), qty, buyPrice: price, list: undefined, addedAt: now, updatedAt: now };
+      if (!unitEur(c) && price) c.manualPrice = price; // sans cote connue, le prix convenu en tient lieu
+      const k = cardKey(c);
+      collection = collection.filter((w) => w.list !== 'wish' || cardKey(w) !== k); // reçue : elle quitte la wishlist
+      recordCardPoint(c);
+      collection.push(c);
     }
     await persist(); await snapshot(); renderAll();
   },
