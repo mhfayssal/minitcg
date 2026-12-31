@@ -856,3 +856,25 @@ span.cover-pack { width: auto; height: 172px; max-width: 150px; border-radius: 6
 .op-best-head > div { min-width: 0; display: grid; gap: 3px; } .op-best-head small { color: var(--muted); } .op-best-head b { font-size: 22px; }
 .rar .btn.wide { margin-top: 12px; }
 .sheet-title .alt-name { font-size: 14px; }
+
+/* ---------- Comparateur d'échange ---------- */
+#pick-back { display: none; } .picking #pick-back { display: block; flex: none; }
+.picking .page-cta, .picking .ev-cta { display: none; }
+#trade-title, .picking #add-title { font-size: 24px; }
+.tr-verdict { text-align: center; margin: 14px 0 16px; } .tr-verdict b { display: block; font-size: 24px; line-height: 1.2; } .tr-verdict span { color: var(--muted); font-size: 14px; }
+.tr-bar { position: relative; height: 12px; border-radius: 6px; background: var(--sleeve-2); }
+.tr-bar u { position: absolute; inset: 0 43.5%; background: rgba(123,220,170,.35); border-radius: 6px; }
+.tr-bar i { position: absolute; top: -5px; width: 22px; height: 22px; border-radius: 50%; transform: translateX(-50%); background: var(--muted); transition: left .3s ease-out; }
+.tr-bar.is-fair i { background: var(--up); } .tr-bar.is-lose i { background: var(--down); } .tr-bar.is-win i { background: #ffe6a3; }
+.tr-scale { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; margin: 10px 0 14px; }
+.tr-hint { background: #ffe6a3; color: var(--ink); border-radius: 20px; padding: 14px 16px; margin-bottom: 14px; } .tr-hint p { margin: 0 0 10px; } .tr-hint .btn { width: 100%; background: var(--ink); color: var(--paper); }
+.tr-head { display: flex; justify-content: space-between; align-items: baseline; } .tr-head h2 { margin: 0 0 6px; } .tr-head strong { font-size: 18px; }
+.rows .tr-line { gap: 0; padding: 4px 0; cursor: default; }
+.tr-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 6px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+button.tr-main { cursor: pointer; } .tr-main .meta > * { display: block; }
+.tr-x { flex: none; width: 44px; height: 44px; margin-right: -12px; border: 0; background: none; color: var(--muted); font: 400 22px var(--font); cursor: pointer; }
+.tr-coin { display: grid; place-items: center; background: #ffe6a3 !important; color: var(--ink); font-weight: 700; }
+.tr-add { display: flex; gap: 6px; margin-top: 10px; } .tr-add .btn { flex: 1 1 auto; min-height: 44px; padding: 8px 6px; font-size: 14px; }
+.tr-edit .op-qty { margin-top: 12px; } .tr-ok { margin-left: auto; }
+.tr-pick .rows { margin-top: 6px; } .tr-pick .rows li { padding: 2px 0; } .tr-pick .btn.wide { position: sticky; bottom: 10px; }
+.tr-team { margin: 4px 0 14px; }

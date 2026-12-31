@@ -98,7 +98,7 @@
 
     <!-- AJOUT -->
     <section id="view-add" class="view" aria-labelledby="add-title">
-      <header class="page-head"><h1 id="add-title">Ajouter une carte</h1></header>
+      <header class="page-head ev-head"><button type="button" id="pick-back" class="icon-btn" aria-label="Retour à l’échange">←</button><h1 id="add-title">Ajouter une carte</h1></header>
       <button type="button" id="scan-open" class="scan-cta">
         <span class="scan-ico" aria-hidden="true"></span>
         <span><strong>Scanner une carte</strong><small>Vise la carte, elle est reconnue toute seule</small></span>
@@ -107,6 +107,7 @@
       <button type="button" id="pack-open" class="page-cta"><span class="imp-ico" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 8h12v13H6zM6 8l2-5 2 3 2-3 2 3 2-3 2 5M9.5 14.5h5"/></svg></span><span><strong>Ouvrir un booster</strong><small>Passe les cartes une par une, le prix s’affiche en direct</small></span></button>
       <button type="button" id="page-open" class="page-cta"><span class="page-ico" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span><strong>Scanner une page de classeur</strong><small>Toutes les cartes de la page en une photo</small></span></button>
       <input id="page-input" type="file" accept="image/*" capture="environment" hidden>
+      <button type="button" id="trade-open" class="page-cta"><span class="imp-ico" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M8 20h8M5 7h14M5 7l-3 7h6zM19 7l-3 7h6z"/></svg></span><span><strong>Comparer un échange</strong><small>Vois qui y gagne avant d’accepter</small></span></button>
       <button type="button" id="import-open" class="page-cta"><span class="imp-ico" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12M7 10l5 5 5-5M4 19h16"/></svg></span><span><strong>Importer une collection</strong><small>Depuis Collectr, Dragon Shield, Cardmarket, un tableur ou une liste</small></span></button>
       <button type="button" class="ev-cta" data-ev="1"><span><strong>Quels boosters valent le coup ?</strong><small>Rentabilité des extensions Pokémon, d’après les cotes du jour</small></span><span aria-hidden="true">›</span></button>
       <div class="or">ou cherche-la</div>
@@ -148,6 +149,14 @@
       <div class="seg" id="ev-format" role="tablist" aria-label="Format"></div>
       <p class="hint ev-intro" id="ev-intro">Valeur moyenne des cartes d’un booster, calculée avec les taux de tirage estimés par les collectionneurs et les cotes Cardmarket du jour. À 100 %, tu récupères en cartes ce que tu as payé.</p>
       <div id="ev-list"></div>
+    </section>
+
+    <section id="view-trade" class="view" aria-labelledby="trade-title">
+      <header class="page-head ev-head">
+        <button id="trade-back" class="icon-btn" aria-label="Retour">←</button>
+        <h1 id="trade-title">Comparer un échange</h1>
+      </header>
+      <div id="trade-body"></div>
     </section>
 
     <section id="view-radar" class="view" aria-labelledby="radar-title">
